@@ -295,7 +295,7 @@ r.post('/ricezione/carica', ufficio, express.json({ limit: '60mb' }), (req, res)
   res.json(esiti);
 });
 r.post('/ricezione/cartelle', ufficio, (req, res) => res.json(ricezione.leggiCartelle()));
-r.get('/notifiche-sdi', ufficio, (req, res) => res.json(db.all(`SELECT n.*, d.numero, d.sezionale, d.tipo FROM notifiche_sdi n LEFT JOIN documenti d ON d.id = n.documento_id
+r.get('/notifiche-sdi', ufficio, (req, res) => res.json(db.all(`SELECT n.*, d.numero, d.sezionale, d.tipo AS tipo_doc FROM notifiche_sdi n LEFT JOIN documenti d ON d.id = n.documento_id
   WHERE (@libere = 0 OR n.documento_id IS NULL) ORDER BY n.ricevuta_il DESC LIMIT 500`, [{ libere: req.query.libere ? 1 : 0 }])));
 r.put('/notifiche-sdi/:id', ufficio, (req, res) => {
   const n = db.get('SELECT * FROM notifiche_sdi WHERE id = ?', id(req));

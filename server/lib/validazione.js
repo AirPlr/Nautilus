@@ -62,6 +62,18 @@ function controllaCliente(c) {
 }
 
 /** Cosa manca per emettere una fattura elettronica a questo cliente (vuoto = tutto a posto). */
+/**
+ * Scompone un indirizzo italiano scritto su una riga, come lo salvano molte piattaforme:
+ * «Via Po 4, 20121 Milano (MI)», «Corso Francia 120 - 10143 Torino TO», «Via Toledo 210 80134 Napoli».
+ * → { indirizzo, cap, comune, provincia } (campi vuoti se non riconosciuti; indirizzo = testo intero se non c'è un CAP).
+ */
+function scomponiIndirizzo(testo) {
+  const t = String(testo || '').replace(/\s+/g, ' ').trim().replace(/,?\s*(Italia|Italy|IT)$/i, '');
+  const m = t.match(/^(.*?)[\s,;-]*\b(\d{5})\b[\s,-]*([^,(\d]+?)\s*(?:\(\s*([A-Za-z]{2})\s*\)|[\s,-]+([A-Za-z]{2}))?\s*$/);
+  if (!m || !m[1].trim()) return { indirizzo: t, cap: '', comune: '', provincia: '' };
+  return { indirizzo: m[1].replace(/[\s,;-]+$/, '').trim(), cap: m[2], comune: m[3].trim(), provincia: (m[4] || m[5] || '').toUpperCase() };
+}
+
 function datiFatturazioneMancanti(c) {
   const mancanti = [];
   if (!c) return ['cliente'];
@@ -93,4 +105,4 @@ function normalizzaCliente(c) {
 
 const nomeCliente = (c) => (c ? (c.tipo === 'privato' && (c.nome || c.cognome) ? `${c.cognome || ''} ${c.nome || ''}`.trim() : c.ragione_sociale || `${c.cognome || ''} ${c.nome || ''}`.trim()) : '');
 
-module.exports = { partitaIvaValida, codiceFiscaleValido, codiceDestinatarioValido, emailValida, controllaCliente, datiFatturazioneMancanti, normalizzaCliente, nomeCliente, pulisci };
+module.exports = { scomponiIndirizzo, partitaIvaValida, codiceFiscaleValido, codiceDestinatarioValido, emailValida, controllaCliente, datiFatturazioneMancanti, normalizzaCliente, nomeCliente, pulisci };

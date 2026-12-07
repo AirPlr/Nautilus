@@ -10,6 +10,7 @@ const { cifra, decifra } = require('./segreti');
 const documenti = require('./documenti');
 const clienti = require('./clienti');
 const { r2 } = require('./importi');
+const { scomponiIndirizzo } = require('./validazione');
 
 const errore = (status, msg) => Object.assign(new Error(msg), { status });
 
@@ -60,8 +61,8 @@ function clienteDaAzienda(a) {
     ragione_sociale: b.legalName || a.legalName || a.name || '',
     partita_iva: b.vat || a.vatNumber || a.vat || '', codice_fiscale: b.fiscalCode || a.fiscalCode || '',
     codice_destinatario: b.sdi || a.sdi || '', pec: b.pec || a.pec || '',
-    indirizzo: b.billingAddress || b.seat || a.address || '',
-    email: a.contactEmail || '', telefono: a.contactPhone || '', fonte: 'nyxa', tag: a.kind === 'school' ? 'nyxa,scuola' : 'nyxa',
+    ...scomponiIndirizzo(b.billingAddress || b.seat || a.address || ''),
+    email: a.contactEmail || '', telefono: a.contactPhone || '', fonte: 'Nyxa', tag: a.kind === 'school' ? 'nyxa,scuola' : 'nyxa',
   };
 }
 

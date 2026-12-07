@@ -52,3 +52,11 @@ test('rate di pagamento: giorni, fine mese, arrotondamento', () => {
   assert.strictEqual(r.reduce((s, x) => s + x.importo, 0).toFixed(2), '100.00');
   assert.strictEqual(r[0].data, '2026-03-02');
 });
+
+test('indirizzi scritti su una riga (come arrivano da Nyxa)', () => {
+  const { scomponiIndirizzo } = require('../server/lib/validazione');
+  assert.deepStrictEqual(scomponiIndirizzo('Via Po 4, 20121 Milano (MI)'), { indirizzo: 'Via Po 4', cap: '20121', comune: 'Milano', provincia: 'MI' });
+  assert.deepStrictEqual(scomponiIndirizzo('Corso Francia 120 - 10143 Torino TO'), { indirizzo: 'Corso Francia 120', cap: '10143', comune: 'Torino', provincia: 'TO' });
+  assert.deepStrictEqual(scomponiIndirizzo('Viale XX Settembre 15/A 34125 Trieste (ts), Italia'), { indirizzo: 'Viale XX Settembre 15/A', cap: '34125', comune: 'Trieste', provincia: 'TS' });
+  assert.deepStrictEqual(scomponiIndirizzo('Piazza Duomo'), { indirizzo: 'Piazza Duomo', cap: '', comune: '', provincia: '' }, 'senza CAP resta tutto nell\'indirizzo');
+});

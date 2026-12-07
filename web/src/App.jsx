@@ -47,7 +47,7 @@ function Pagina({ rotta }) {
     case 'followup': return <Followup />;
     case 'trattative': return <Trattative />;
     case 'documenti': return b ? <EditorDocumento id={b === 'nuovo' ? null : Number(b)} query={rotta.query} key={`${b}${rotta.query.tipo || ''}${rotta.query.cliente || ''}`} /> : <Documenti query={rotta.query} />;
-    case 'ricezione': return <Ricezione />;
+    case 'ricezione': return <Ricezione query={rotta.query} />;
     case 'scadenzario': return <Scadenzario />;
     case 'rete': return <Rete />;
     case 'report': return <Report />;

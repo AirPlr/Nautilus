@@ -66,7 +66,7 @@ export default function SchedaCliente({ id }) {
         {staff && <div className={`card kpi ${st.scaduto > 0 ? 'pericolo' : ''}`}><div className="etich">Da incassare</div><div className="val">{euro(st.da_incassare)}</div><div className="sotto">{st.scaduto > 0 ? `${euro(st.scaduto)} scaduti` : 'niente di scaduto'}</div></div>}
         {ha('diretta') ? <div className="card kpi"><div className="etich">Appuntamenti</div><div className="val">{st.appuntamenti}</div><div className="sotto">{st.vendite} con vendita</div></div>
           : <div className="card kpi"><div className="etich">Documenti</div><div className="val">{c.documenti.length}</div><div className="sotto">{c.nyxa_id ? 'cliente della piattaforma online' : 'emessi e in bozza'}</div></div>}
-        <div className="card kpi"><div className="etich">Ultimo contatto</div><div className="val" style={{ fontSize: 22 }}>{c.ultimo_contatto ? relativo(c.ultimo_contatto) : '—'}</div><div className="sotto">{aperti.length ? `prossimo richiamo ${relativo(aperti[0].data_prevista)}` : 'nessun richiamo in programma'}</div></div>
+        <div className="card kpi"><div className="etich">Ultimo contatto</div><div className="val" style={{ fontSize: 22 }}>{c.ultimo_contatto ? relativo(c.ultimo_contatto) : '—'}</div><div className="sotto">{!aperti.length ? 'nessun richiamo in programma' : aperti[0].data_prevista < new Date().toISOString().slice(0, 10) ? `richiamo in ritardo (${relativo(aperti[0].data_prevista)})` : `prossimo richiamo ${relativo(aperti[0].data_prevista)}`}</div></div>
       </div>
 
       <div className="grid g-side">

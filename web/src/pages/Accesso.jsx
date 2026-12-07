@@ -68,7 +68,7 @@ export default function Accesso({ primoAvvio, onEntrato }) {
             {primoAvvio && passo === 1 ? (
               <>
                 <label className="field"><span>Nome dell'azienda</span><input className="input" value={v.azienda} onChange={set('azienda')} placeholder="Es. Rossi S.r.l." autoFocus /></label>
-                <div className="field"><span>Come vendete? <em className="faint" style={{ fontStyle: 'normal', fontWeight: 400 }}>(anche più di uno)</em></span><SceltaCanali valore={canali} onChange={setCanali} /></div>
+                <div className="field"><span>Come vendete? <small className="faint" style={{ fontWeight: 400 }}>(anche più di uno)</small></span><SceltaCanali valore={canali} onChange={setCanali} /></div>
               </>
             ) : (
               <>
