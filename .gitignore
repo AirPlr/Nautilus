@@ -5,3 +5,4 @@ dati/
 .env
 __pycache__/
 *.pyc
+anteprime/
