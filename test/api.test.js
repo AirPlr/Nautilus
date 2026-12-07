@@ -23,7 +23,9 @@ test.after(() => server.close());
 test('primo avvio, accesso e protezioni', async () => {
   assert.strictEqual((await chiama('GET', '/stato')).data.primo_avvio, true);
   assert.strictEqual((await chiama('GET', '/clienti')).status, 401);
-  const s = await chiama('POST', '/setup', { username: 'titolare', password: 'password-lunga', nome: 'Titolare', azienda: 'Acqua Viva' });
+  assert.strictEqual((await chiama('POST', '/setup', { username: 'titolare', password: 'password-lunga', canali: [] })).status, 400, 'serve il modello di vendita');
+  const s = await chiama('POST', '/setup', { username: 'titolare', password: 'password-lunga', nome: 'Titolare', azienda: 'Acqua Viva', canali: ['online', 'diretta'] });
+  assert.deepStrictEqual((await chiama('GET', '/stato')).data.canali, ['online', 'diretta']);
   assert.strictEqual(s.status, 200, JSON.stringify(s.data));
   cookie = cookieDa(s.set);
   assert.match(s.set, /HttpOnly/i);

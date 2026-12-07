@@ -21,14 +21,14 @@ import Impostazioni from './pages/Impostazioni.jsx';
 
 const NAV = [
   ['Lavoro', [
-    ['/', 'Cruscotto', 'cruscotto'], ['/clienti', 'Clienti', 'clienti'], ['/agenda', 'Agenda', 'agenda'],
-    ['/followup', 'Richiami', 'telefono', 'followup'], ['/trattative', 'Trattative', 'trattative'],
+    ['/', 'Cruscotto', 'cruscotto'], ['/clienti', 'Clienti', 'clienti'], ['/agenda', 'Agenda', 'agenda', null, null, 'diretta'],
+    ['/followup', 'Richiami', 'telefono', 'followup', null, 'diretta'], ['/trattative', 'Trattative', 'trattative', null, null, 'trattative'],
   ]],
   ['Fatturazione', [
     ['/documenti', 'Documenti', 'documenti', null, 'ufficio'], ['/ricezione', 'Ricezione e SdI', 'ricevute', 'ricezione', 'ufficio'], ['/scadenzario', 'Scadenzario', 'scadenze', null, 'ufficio'],
   ]],
   ['Analisi', [
-    ['/rete', 'Rete vendita', 'rete'], ['/report', 'Report', 'report'], ['/impostazioni', 'Impostazioni', 'impostazioni', null, 'ufficio'],
+    ['/rete', 'Rete vendita', 'rete', null, null, 'diretta'], ['/report', 'Report', 'report'], ['/impostazioni', 'Impostazioni', 'impostazioni', null, 'ufficio'],
   ]],
 ];
 
@@ -136,7 +136,8 @@ export default function App() {
     })).catch(() => {});
   }, [utente, rotta.percorso]);
 
-  const ctx = useMemo(() => ({ utente, toast, apriConferma, staff: utente && utente.ruolo !== 'consulente', admin: utente?.ruolo === 'admin', ricaricaStato: carica, azienda: stato?.azienda }), [utente, toast, apriConferma, carica, stato?.azienda]);
+  const ctx = useMemo(() => ({ utente, toast, apriConferma, staff: utente && utente.ruolo !== 'consulente', admin: utente?.ruolo === 'admin', ricaricaStato: carica, azienda: stato?.azienda,
+    canali: stato?.canali || [], ha: (c) => (stato?.canali || []).includes(c) }), [utente, toast, apriConferma, carica, stato?.azienda, stato?.canali]);
 
   if (!stato) return <Caricamento />;
   if (stato.errore) return <div className="vuoto"><b>Nautilus non risponde</b>Controlla che il programma sia avviato, poi ricarica la pagina.</div>;
@@ -152,7 +153,7 @@ export default function App() {
             <div className="brand"><Marchio /><div className="brand-text"><div className="brand-name">Nautilus</div><div className="brand-sub">{stato.azienda || 'CRM e fatturazione'}</div></div></div>
             <nav className="nav">
               {NAV.map(([gruppo, voci]) => {
-                const visibili = voci.filter((v) => !v[4] || ctx.staff);
+                const visibili = voci.filter((v) => (!v[4] || ctx.staff) && (!v[5] || ctx.ha(v[5])));
                 if (!visibili.length) return null;
                 return (
                   <React.Fragment key={gruppo}>
@@ -177,7 +178,8 @@ export default function App() {
               <button className="btn ghost icona" onClick={() => { setCompatta(!compatta); localStorage.setItem('nautilus:compatta', compatta ? '0' : '1'); }} aria-label="Riduci il menu"><Icona n="menu" /></button>
               <RicercaGlobale />
               <div className="grow" />
-              <a className="btn" href="#/agenda?nuovo=1"><Icona n="agenda" s={16} />Appuntamento</a>
+              {ctx.ha("diretta") && <a className="btn" href="#/agenda?nuovo=1"><Icona n="agenda" s={16} />Appuntamento</a>}
+              {!ctx.ha("diretta") && <a className="btn" href="#/clienti?nuovo=1"><Icona n="clienti" s={16} />Cliente</a>}
               {ctx.staff && <a className="btn primario" href="#/documenti/nuovo?tipo=fattura"><Icona n="piu" s={16} />Fattura</a>}
             </header>
             <main className="content">{utente.deve_cambiare_password ? <CambioPassword onFatto={carica} /> : <Pagina rotta={rotta} />}</main>

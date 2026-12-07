@@ -7,7 +7,7 @@ import { STATI_CLIENTE, TIPI_CLIENTE } from '../formato.js';
 const VUOTO = { tipo: 'privato', stato: 'lead', nazione: 'IT', ragione_sociale: '', nome: '', cognome: '', partita_iva: '', codice_fiscale: '', codice_destinatario: '', pec: '', indirizzo: '', cap: '', comune: '', provincia: '', telefono: '', cellulare: '', email: '', fonte: '', consulente_id: '', tag: '', note: '', condizione_pagamento_id: '', split_payment: false, privacy_consenso: false, marketing_consenso: false };
 
 export default function ClienteForm({ cliente, onChiudi, onSalvato }) {
-  const { toast, utente } = useApp();
+  const { toast, utente, ha } = useApp();
   const f = useModulo({ ...VUOTO, ...(cliente || {}), consulente_id: cliente?.consulente_id ?? '', condizione_pagamento_id: cliente?.condizione_pagamento_id ?? '' });
   const { v, set, campo } = f;
   const [doppioni, setDoppioni] = useState([]);
@@ -56,9 +56,9 @@ export default function ClienteForm({ cliente, onChiudi, onSalvato }) {
         )}
         <Campo label="Tipo" className="c4"><Scelta opzioni={TIPI_CLIENTE} value={v.tipo} onChange={(e) => set('tipo', e.target.value)} /></Campo>
         <Campo label="Stato" className="c4"><Scelta opzioni={STATI_CLIENTE} value={v.stato} onChange={(e) => set('stato', e.target.value)} /></Campo>
-        <Campo label="Consulente" className="c4">
+        {ha('diretta') ? <Campo label="Consulente" className="c4">
           <Scelta vuota="— nessuno —" opzioni={(consulenti || []).filter((c) => c.attivo).map((c) => [c.id, c.nome])} value={v.consulente_id} onChange={(e) => set('consulente_id', e.target.value)} disabled={utente.ruolo === 'consulente'} />
-        </Campo>
+        </Campo> : <Campo label="Da dove arriva" className="c4"><Input {...campo('fonte')} placeholder="Sito, Nyxa, passaparola…" list="fonti" /></Campo>}
 
         {privato ? (
           <>
@@ -87,8 +87,8 @@ export default function ClienteForm({ cliente, onChiudi, onSalvato }) {
         {v.tipo === 'pa' && <div className="c12"><Spunta label="Split payment (l'IVA la versa l'ente)" checked={v.split_payment} onChange={(x) => set('split_payment', x)} /></div>}
 
         <div className="sezione-form">Altro</div>
-        <Campo label="Etichette" className="c6" hint="Separate da virgola: fiera, vip, condominio…"><Input {...campo('tag')} /></Campo>
-        <Campo label="Da dove arriva" className="c6"><Input {...campo('fonte')} placeholder="Passaparola, fiera, sito…" list="fonti" /></Campo>
+        <Campo label="Etichette" className={ha('diretta') ? 'c6' : 'c12'} hint="Separate da virgola: fiera, vip, condominio…"><Input {...campo('tag')} /></Campo>
+        {ha('diretta') && <Campo label="Da dove arriva" className="c6"><Input {...campo('fonte')} placeholder="Passaparola, fiera, sito…" list="fonti" /></Campo>}
         <datalist id="fonti">{['Passaparola', 'Fiera', 'Sito web', 'Telefonata', 'Nominativo raccolto', 'Social', 'Nyxa', 'Easyfatt'].map((x) => <option key={x} value={x} />)}</datalist>
         <Campo label="Note" className="c12"><Area {...campo('note')} rows={3} /></Campo>
         <div className="c12 row-wrap" style={{ gap: 20 }}>

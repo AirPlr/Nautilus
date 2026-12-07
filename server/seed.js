@@ -35,7 +35,18 @@ const DEFAULT_SETTINGS = {
   },
   email: { host: '', porta: 587, sicuro: false, utente: '', password: '', mittente: '', firma: '' },
   sdi: { progressivo_invio: 0, trasmittente_cf: '' },
+  // Come vende l'azienda: decide quali sezioni si vedono. Vuoto = tutte (installazioni precedenti).
+  //   online     → e-commerce, abbonamenti, piattaforme (es. Nyxa): clienti e pagamenti arrivano dal sito
+  //   diretta    → appuntamenti e dimostrazioni con consulenti, richiami post-vendita, provvigioni
+  //   trattative → preventivi e trattative con aziende (B2B)
+  vendite: { canali: [] },
 };
+const CANALI = ['online', 'diretta', 'trattative'];
+/** Canali di vendita attivi (vuoto = tutti). */
+function canaliVendita(get) {
+  const c = (get('vendite', {}).canali || []).filter((x) => CANALI.includes(x));
+  return c.length ? c : [...CANALI];
+}
 
 const ALIQUOTE = [
   ['22', 'IVA 22%', 22, '', ''],
@@ -87,4 +98,4 @@ function seed() {
   });
 }
 
-module.exports = { seed, DEFAULT_SETTINGS };
+module.exports = { CANALI, canaliVendita, seed, DEFAULT_SETTINGS };

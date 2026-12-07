@@ -15,7 +15,7 @@ const nyxa = require('../lib/nyxa');
 const email = require('../lib/email');
 const pdf = require('../lib/pdf');
 const easyfatt = require('../lib/easyfatt');
-const { DEFAULT_SETTINGS } = require('../seed');
+const { DEFAULT_SETTINGS, CANALI, canaliVendita } = require('../seed');
 
 const r = express.Router();
 const errore = (status, msg) => Object.assign(new Error(msg), { status });
@@ -30,13 +30,16 @@ const impostaCookie = (res, token) => res.cookie(auth.COOKIE, token, { httpOnly:
 
 r.get('/stato', (req, res) => {
   const u = auth.daToken(auth.leggiCookie(req));
-  res.json({ versione: VERSIONE, primo_avvio: auth.servePrimoUtente(), utente: u, azienda: db.getSetting('azienda', {}).ragione_sociale || '' });
+  res.json({ versione: VERSIONE, primo_avvio: auth.servePrimoUtente(), utente: u, azienda: db.getSetting('azienda', {}).ragione_sociale || '', canali: canaliVendita(db.getSetting) });
 });
 
 r.post('/setup', (req, res) => {
   if (!auth.servePrimoUtente()) throw errore(409, 'Nautilus è già configurato');
   const { username, password, nome, azienda } = req.body || {};
+  const canali = (Array.isArray(req.body?.canali) ? req.body.canali : []).filter((c) => CANALI.includes(c));
+  if (!canali.length) throw errore(400, 'Scegli almeno un modo in cui vendete');
   const u = auth.creaUtente({ username, password, nome, ruolo: 'admin' });
+  db.setSetting('vendite', { canali });
   if (azienda) db.setSetting('azienda', { ...db.getSetting('azienda', {}), ragione_sociale: String(azienda).trim() });
   const s = auth.login(username, password);
   impostaCookie(res, s.token);
@@ -324,12 +327,17 @@ r.get('/report/acquisti.csv', ufficio, (req, res) => {
 });
 
 // ── Impostazioni ───────────────────────────────────────────────────────────────
-const SEZIONI = ['azienda', 'documenti', 'followup', 'appuntamenti', 'easyfatt', 'sdi'];
+const SEZIONI = ['azienda', 'documenti', 'followup', 'appuntamenti', 'easyfatt', 'sdi', 'vendite'];
 r.get('/impostazioni', tutti, (req, res) => res.json(Object.fromEntries(SEZIONI.map((s) => [s, db.getSetting(s, DEFAULT_SETTINGS[s])]))));
 r.put('/impostazioni/:sezione', ufficio, (req, res) => {
   const s = req.params.sezione;
   if (!SEZIONI.includes(s)) throw errore(404, 'Sezione sconosciuta');
   if (s === 'azienda' && req.body?.partita_iva && !require('../lib/validazione').partitaIvaValida(req.body.partita_iva)) throw errore(400, 'Partita IVA dell\'azienda non valida');
+  if (s === 'vendite') {
+    const canali = (Array.isArray(req.body?.canali) ? req.body.canali : []).filter((c) => CANALI.includes(c));
+    if (!canali.length) throw errore(400, 'Scegli almeno un modo in cui vendete');
+    req.body = { canali };
+  }
   if (s === 'easyfatt') for (const k of ['cartella_scambio', 'cartella_ricevute']) if (req.body?.[k] && !path.isAbsolute(req.body[k])) throw errore(400, 'Indica il percorso completo della cartella (es. C:\\Easyfatt\\Scambio)');
   const val = { ...db.getSetting(s, DEFAULT_SETTINGS[s]), ...(req.body || {}) };
   db.setSetting(s, val);

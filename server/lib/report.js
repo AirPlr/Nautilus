@@ -39,7 +39,19 @@ function cruscotto(utente) {
     FROM documenti WHERE tipo IN ('fattura','nota_credito') AND stato = 'emesso' AND data >= date('now','start of month','-11 months') GROUP BY mese ORDER BY mese`);
   const ricevuteNuove = db.get('SELECT COUNT(*) AS n FROM fatture_ricevute WHERE registrata = 0').n;
   const notificheLibere = db.get('SELECT COUNT(*) AS n FROM notifiche_sdi WHERE documento_id IS NULL').n;
-  return { ...out, fatturato: fatt, incassi, sdi, pipeline, andamento, ricevute_da_registrare: ricevuteNuove, notifiche_da_abbinare: notificheLibere };
+  // Vendita online: clienti nuovi, incassi del mese e fatture arrivate dalla piattaforma (connettore Nyxa)
+  const online = db.get(`SELECT
+      (SELECT COUNT(*) FROM clienti WHERE creato_il >= date('now','start of month')) AS clienti_nuovi_mese,
+      (SELECT COUNT(*) FROM clienti WHERE creato_il >= date('now','start of month','-1 month') AND creato_il < date('now','start of month')) AS clienti_nuovi_mese_prima,
+      (SELECT COUNT(*) FROM clienti WHERE nyxa_id IS NOT NULL) AS clienti_piattaforma,
+      (SELECT COALESCE(SUM(importo),0) FROM scadenze WHERE direzione = 'entrata' AND pagato_il >= date('now','start of month')) AS incassato_mese,
+      (SELECT COUNT(*) FROM documenti WHERE nyxa_ref IS NOT NULL AND stato = 'bozza') AS da_piattaforma_in_bozza,
+      (SELECT COUNT(DISTINCT cliente_id) FROM documenti WHERE tipo = 'fattura' AND stato = 'emesso' AND data >= date('now','-12 months')) AS clienti_attivi`);
+  const nuoviClienti = db.all(`SELECT id, ${"CASE WHEN tipo = 'privato' AND (nome <> '' OR cognome <> '') THEN trim(cognome || ' ' || nome) ELSE ragione_sociale END"} AS nome, comune, fonte, nyxa_id IS NOT NULL AS da_nyxa, creato_il
+    FROM clienti ORDER BY creato_il DESC, id DESC LIMIT 8`);
+  const nyxa = db.getSetting('nyxa', {});
+  return { ...out, fatturato: fatt, incassi, sdi, pipeline, andamento, ricevute_da_registrare: ricevuteNuove, notifiche_da_abbinare: notificheLibere,
+    online: { ...online, ultimi_clienti: nuoviClienti, nyxa_attivo: !!nyxa.attivo, nyxa_ultimo_sync: nyxa.ultimo_sync || null } };
 }
 
 /** Report vendite raggruppato: consulente | tipologia | mese | cliente. */

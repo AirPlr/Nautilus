@@ -6,8 +6,9 @@ import { STATI_CLIENTE, TIPI_CLIENTE, euroTondo, iniziali, relativo } from '../f
 import ClienteForm from './ClienteForm.jsx';
 
 export default function Clienti({ query = {} }) {
-  const { staff } = useApp();
-  const [f, setF] = useState({ q: query.q || '', stato: query.stato || '', tipo: '', tag: '', ordine: 'nome', da_ricontattare: '', dati_incompleti: '' });
+  const { staff, ha } = useApp();
+  const diretta = ha('diretta');
+  const [f, setF] = useState({ q: query.q || '', stato: query.stato || '', tipo: '', tag: '', ordine: query.ordine || 'nome', da_ricontattare: '', dati_incompleti: '' });
   const [q, setQ] = useState(f.q);
   const [nuovo, setNuovo] = useState(query.nuovo === '1');
   useEffect(() => { const t = setTimeout(() => setF((x) => ({ ...x, q })), 220); return () => clearTimeout(t); }, [q]);
@@ -37,14 +38,14 @@ export default function Clienti({ query = {} }) {
           <Vuoto icona="clienti" titolo="Nessun cliente">{f.q ? 'Nessun risultato per questa ricerca.' : 'Aggiungi il primo cliente o importa l\'anagrafica da Easyfatt (Ricezione).'}</Vuoto>
         ) : (
           <table className="tabella">
-            <thead><tr><th>Cliente</th><th>Contatti</th><th>Stato</th><th>Consulente</th>{staff && <th className="num">Fatturato</th>}<th>Ultimo contatto</th></tr></thead>
+            <thead><tr><th>Cliente</th><th>Contatti</th><th>Stato</th>{diretta && <th>Consulente</th>}{staff && <th className="num">Fatturato</th>}<th>Ultimo contatto</th></tr></thead>
             <tbody>
               {dati.clienti.map((c) => (
                 <tr key={c.id} className="cliccabile" onClick={() => vai(`/clienti/${c.id}`)}>
                   <td><div className="row"><span className={`monogramma ${c.tipo}`}>{iniziali(c.nome_visualizzato)}</span><div><b>{c.nome_visualizzato}</b><div className="tiny muted">{[c.codice, c.comune && `${c.comune}${c.provincia ? ` (${c.provincia})` : ''}`, c.partita_iva ? `P.IVA ${c.partita_iva}` : c.codice_fiscale].filter(Boolean).join(' · ')}</div></div></div></td>
                   <td className="small">{c.cellulare || c.telefono || <span className="faint">—</span>}<div className="tiny muted ellipsis" style={{ maxWidth: 220 }}>{c.email}</div></td>
-                  <td><BadgeDa mappa={STATI_CLIENTE} v={c.stato} />{c.tag && <div className="tiny faint" style={{ marginTop: 3 }}>{c.tag}</div>}</td>
-                  <td className="small">{c.consulente_nome || <span className="faint">—</span>}</td>
+                  <td><BadgeDa mappa={STATI_CLIENTE} v={c.stato} />{c.nyxa_id && <> <span className="badge acqua nodot">Online</span></>}{c.tag && <div className="tiny faint" style={{ marginTop: 3 }}>{c.tag}</div>}</td>
+                  {diretta && <td className="small">{c.consulente_nome || <span className="faint">—</span>}</td>}
                   {staff && <td className="num">{c.fatturato ? euroTondo(c.fatturato) : <span className="faint">—</span>}{c.scaduto > 0 && <div><Badge c="rosso">{euroTondo(c.scaduto)} scaduti</Badge></div>}</td>}
                   <td className="small muted">{c.ultimo_contatto ? relativo(c.ultimo_contatto) : '—'}</td>
                 </tr>

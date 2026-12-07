@@ -1,13 +1,13 @@
 import React from 'react';
 import Icona from '../icone.jsx';
 import { Badge, BadgeDa, Btn, Caricamento, Card, Testata, Vuoto, useApp, useDati, vai } from '../ui.jsx';
-import { put } from '../api.js';
-import { STATI_APP, STATI_SDI, FASI, dataLunga, euro, euroTondo, ora, relativo, oggiIso } from '../formato.js';
+import { post, put } from '../api.js';
+import { STATI_APP, STATI_SDI, FASI, dataLunga, dataOra, euro, euroTondo, iniziali, ora, relativo, oggiIso } from '../formato.js';
 
 const MESI = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
 
 export default function Cruscotto() {
-  const { utente, staff, toast } = useApp();
+  const { utente, staff, toast, ha } = useApp();
   const { dati: c, caricamento, ricarica } = useDati('/cruscotto');
   if (caricamento && !c) return <Caricamento />;
   if (!c) return null;
@@ -17,30 +17,37 @@ export default function Cruscotto() {
   const giorni = {};
   for (const a of c.appuntamenti_settimana) (giorni[a.inizio.slice(0, 10)] ||= []).push(a);
   const fattoFollowup = async (f) => { await put(`/followup/${f.id}`, { stato: 'fatto' }); toast('Richiamo segnato come fatto'); ricarica(); };
+  const sincronizza = async () => {
+    try { const r = await post('/nyxa/sincronizza'); toast(`Nyxa: ${r.aziende.nuove} clienti nuovi, ${r.fatture.importate} fatture importate`); ricarica(); } catch (e) { toast(e.message, 'errore'); }
+  };
   const fattoPromemoria = async (p) => { await put(`/attivita/${p.id}`, { fatto: true }); ricarica(); };
   const maxMese = Math.max(1, ...(c.andamento || []).map((m) => m.fatturato));
+  const o = c.online || {};
+  const K = (k, icona, etich, val, sotto, cls = '') => <div key={k} className={`card kpi ${cls}`}><div className="etich"><Icona n={icona} s={15} />{etich}</div><div className="val">{val}</div><div className="sotto">{sotto}</div></div>;
+  const delta = (o.clienti_nuovi_mese || 0) - (o.clienti_nuovi_mese_prima || 0);
+  const specifici = [
+    ha('diretta') && K('app', 'agenda', 'Appuntamenti del mese', c.mese.appuntamenti, `${c.mese.vendite} vendite · conversione ${c.mese.conversione}%`),
+    ha('online') && staff && K('nuovi', 'clienti', 'Clienti nuovi nel mese', o.clienti_nuovi_mese, delta === 0 ? 'come il mese scorso' : `${delta > 0 ? '+' : ''}${delta} rispetto al mese scorso`),
+    ha('diretta') && K('venduto', 'euro', 'Venduto nel mese', euroTondo(c.mese.venduto), 'dagli appuntamenti chiusi'),
+    ha('online') && staff && K('incassato', 'euro', 'Incassato nel mese', euroTondo(o.incassato_mese), `${o.clienti_attivi} clienti con fatture negli ultimi 12 mesi`),
+    ha('trattative') && staff && c.pipeline && K('pipe', 'trattative', 'Trattative aperte', euroTondo(c.pipeline.reduce((t, x) => t + x.valore, 0)), `ponderato ${euroTondo(c.pipeline.reduce((t, x) => t + x.ponderato, 0))}`),
+  ].filter(Boolean);
+  const kpi = staff ? [...specifici.slice(0, 2),
+    K('fatt', 'documenti', `Fatturato ${new Date().getFullYear()}`, euroTondo(c.fatturato.anno), `questo mese ${euroTondo(c.fatturato.mese)} (imponibile)`),
+    K('inc', 'scadenze', 'Da incassare', euroTondo(c.incassi.da_incassare), c.incassi.scaduto > 0 ? `${euro(c.incassi.scaduto)} già scaduti` : 'nessun incasso scaduto', c.incassi.scaduto > 0 ? 'pericolo' : ''),
+  ] : [...specifici,
+    K('rich', 'telefono', 'Clienti da richiamare', c.richiami_da_fare, 'appuntamenti in sospeso', c.richiami_da_fare ? 'avviso' : ''),
+    K('fu', 'promemoria', 'Follow-up in settimana', c.followup.length, 'post-vendita'),
+  ];
 
   return (
     <>
       <Testata titolo={`${saluto}, ${utente.nome.split(' ')[0]}`} sotto={dataLunga(oggi).replace(/^\w/, (x) => x.toUpperCase())}>
+        {staff && ha('online') && o.nyxa_attivo && <Btn icona="aggiorna" onClick={sincronizza}>Sincronizza Nyxa</Btn>}
         <Btn icona="clienti" onClick={() => vai('/clienti?nuovo=1')}>Nuovo cliente</Btn>
       </Testata>
 
-      <div className="grid g4 mb">
-        <div className="card kpi"><div className="etich"><Icona n="agenda" s={15} />Appuntamenti del mese</div><div className="val">{c.mese.appuntamenti}</div><div className="sotto">{c.mese.vendite} vendite · conversione {c.mese.conversione}%</div></div>
-        <div className="card kpi"><div className="etich"><Icona n="euro" s={15} />Venduto nel mese</div><div className="val">{euroTondo(c.mese.venduto)}</div><div className="sotto">dagli appuntamenti chiusi</div></div>
-        {staff ? (
-          <>
-            <div className="card kpi"><div className="etich"><Icona n="documenti" s={15} />Fatturato {new Date().getFullYear()}</div><div className="val">{euroTondo(c.fatturato.anno)}</div><div className="sotto">questo mese {euroTondo(c.fatturato.mese)} (imponibile)</div></div>
-            <div className={`card kpi ${c.incassi.scaduto > 0 ? 'pericolo' : ''}`}><div className="etich"><Icona n="scadenze" s={15} />Da incassare</div><div className="val">{euroTondo(c.incassi.da_incassare)}</div><div className="sotto">{c.incassi.scaduto > 0 ? `${euro(c.incassi.scaduto)} già scaduti` : 'nessun incasso scaduto'}</div></div>
-          </>
-        ) : (
-          <>
-            <div className={`card kpi ${c.richiami_da_fare ? 'avviso' : ''}`}><div className="etich"><Icona n="telefono" s={15} />Clienti da richiamare</div><div className="val">{c.richiami_da_fare}</div><div className="sotto">appuntamenti in sospeso</div></div>
-            <div className="card kpi"><div className="etich"><Icona n="promemoria" s={15} />Follow-up in settimana</div><div className="val">{c.followup.length}</div><div className="sotto">post-vendita</div></div>
-          </>
-        )}
-      </div>
+      <div className="grid g4 mb">{kpi.slice(0, 4)}</div>
 
       {staff && (c.sdi.length > 0 || c.ricevute_da_registrare > 0 || c.notifiche_da_abbinare > 0) && (
         <div className="card card-pad mb row-wrap" style={{ gap: 18 }}>
@@ -55,7 +62,25 @@ export default function Cruscotto() {
 
       <div className="grid g-side">
         <div className="col gap-l">
-          <Card titolo="Prossimi 7 giorni" icona="agenda" pad={false} azioni={<a className="btn sm" href="#/agenda">Agenda</a>}>
+          {ha('online') && staff && (
+            <Card titolo="Ultimi clienti arrivati" icona="clienti" pad={false} azioni={<a className="btn sm" href="#/clienti?ordine=recenti">Tutti</a>}>
+              {!o.ultimi_clienti?.length ? <Vuoto icona="clienti">Nessun cliente ancora.{!o.nyxa_attivo && <> Collega la piattaforma in <a href="#/impostazioni/nyxa">Impostazioni → Connettore Nyxa</a>.</>}</Vuoto> : (
+                <ul className="lista">
+                  {o.ultimi_clienti.map((x) => (
+                    <li key={x.id} className="cliccabile" onClick={() => vai(`/clienti/${x.id}`)}>
+                      <span className="monogramma" style={{ width: 34, height: 34, fontSize: 12.5, borderRadius: 10 }}>{iniziali(x.nome)}</span>
+                      <div className="grow"><b>{x.nome}</b><div className="small muted">{[x.comune, x.fonte].filter(Boolean).join(' · ') || '—'}</div></div>
+                      {x.da_nyxa ? <Badge c="acqua" nodot>Online</Badge> : null}
+                      <span className="small muted nowrap">{relativo(x.creato_il)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {o.nyxa_attivo && <div className="tiny muted" style={{ padding: '8px 16px', borderTop: '1px solid var(--line)' }}>Ultima sincronizzazione con Nyxa: {o.nyxa_ultimo_sync ? dataOra(o.nyxa_ultimo_sync) : 'mai'}{o.da_piattaforma_in_bozza > 0 && <> · <a href="#/documenti?stato=bozza">{o.da_piattaforma_in_bozza} fatture da emettere</a></>}</div>}
+            </Card>
+          )}
+
+          {ha('diretta') && <Card titolo="Prossimi 7 giorni" icona="agenda" pad={false} azioni={<a className="btn sm" href="#/agenda">Agenda</a>}>
             {c.appuntamenti_settimana.length === 0 ? <Vuoto icona="agenda" titolo="Agenda libera">Nessun appuntamento nei prossimi giorni.</Vuoto> : (
               <ul className="lista">
                 {Object.entries(giorni).map(([g, lista]) => lista.map((a, i) => (
@@ -68,7 +93,7 @@ export default function Cruscotto() {
                 )))}
               </ul>
             )}
-          </Card>
+          </Card>}
 
           {staff && c.andamento?.length > 0 && (
             <Card titolo="Fatturato degli ultimi 12 mesi" icona="report">
@@ -83,7 +108,7 @@ export default function Cruscotto() {
             </Card>
           )}
 
-          {staff && c.pipeline?.length > 0 && (
+          {staff && ha('trattative') && c.pipeline?.length > 0 && (
             <Card titolo="Trattative aperte" icona="trattative" azioni={<a className="btn sm" href="#/trattative">Apri</a>}>
               <div className="col">
                 {FASI.filter(([f]) => c.pipeline.some((p) => p.fase === f)).map(([f, t]) => {
@@ -103,7 +128,7 @@ export default function Cruscotto() {
         </div>
 
         <div className="col gap-l">
-          <Card titolo="Richiami post-vendita" icona="telefono" pad={false} azioni={<a className="btn sm" href="#/followup">Tutti</a>}>
+          {ha('diretta') && <Card titolo="Richiami post-vendita" icona="telefono" pad={false} azioni={<a className="btn sm" href="#/followup">Tutti</a>}>
             {c.followup.length === 0 ? <Vuoto icona="ok" titolo="Tutto in pari">Nessun richiamo questa settimana.</Vuoto> : (
               <ul className="lista">
                 {c.followup.map((f) => (
@@ -118,7 +143,7 @@ export default function Cruscotto() {
                 ))}
               </ul>
             )}
-          </Card>
+          </Card>}
           <Card titolo="Promemoria" icona="promemoria" pad={false} azioni={<a className="btn sm" href="#/agenda?tab=promemoria">Gestisci</a>}>
             {c.promemoria.length === 0 ? <Vuoto icona="nota">Nessun promemoria aperto.</Vuoto> : (
               <ul className="lista">
@@ -132,7 +157,7 @@ export default function Cruscotto() {
               </ul>
             )}
           </Card>
-          {c.richiami_da_fare > 0 && staff && <a href="#/agenda?tab=richiami" className="card card-pad row"><Icona n="telefono" /><div className="grow"><b>{c.richiami_da_fare} clienti da richiamare</b><div className="small muted">appuntamenti lasciati in sospeso</div></div><Icona n="destra" /></a>}
+          {c.richiami_da_fare > 0 && staff && ha('diretta') && <a href="#/agenda?tab=richiami" className="card card-pad row"><Icona n="telefono" /><div className="grow"><b>{c.richiami_da_fare} clienti da richiamare</b><div className="small muted">appuntamenti lasciati in sospeso</div></div><Icona n="destra" /></a>}
         </div>
       </div>
     </>

@@ -75,7 +75,10 @@ function dopoSalvataggio(id, prima) {
   if (!a.venduto && prima?.venduto) followup.annulla(id);
   if (a.venduto && prima && prima.inizio !== a.inizio) { followup.annulla(id); followup.pianifica(id); }
   provvigioni.aggiorna(id);
-  if (a.cliente_id) db.run("UPDATE clienti SET ultimo_contatto = max(COALESCE(ultimo_contatto, ''), ?) WHERE id = ?", [a.inizio, a.cliente_id]);
+  // l'ultimo contatto è l'appuntamento più recente già avvenuto (non quelli in programma)
+  if (a.cliente_id) db.run(`UPDATE clienti SET ultimo_contatto = (SELECT max(x) FROM (SELECT max(inizio) AS x FROM appuntamenti WHERE cliente_id = @c AND stato <> 'annullato' AND inizio <= strftime('%Y-%m-%dT%H:%M', 'now', 'localtime')
+    UNION ALL SELECT max(creato_il) FROM attivita WHERE cliente_id = @c AND tipo IN ('chiamata','email','incontro')
+    UNION ALL SELECT max(chiuso_il) FROM followup WHERE cliente_id = @c AND stato = 'fatto')) WHERE id = @c`, [{ c: a.cliente_id }]);
 }
 
 function crea(input, utente = null) {

@@ -78,6 +78,9 @@ function importa(percorso) {
   });
   src.close();
   db.log('import', `Import da SimpCRM: ${JSON.stringify(esito)}`);
+  // SimpCRM lavorava ad appuntamenti con consulenti: quel canale va acceso
+  const v = db.getSetting('vendite', { canali: [] });
+  if (v.canali?.length && !v.canali.includes('diretta')) db.setSetting('vendite', { canali: [...v.canali, 'diretta'] });
   return esito;
 }
 
