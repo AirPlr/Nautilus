@@ -92,6 +92,7 @@ async function chiama(percorso, { method = 'GET', body } = {}, fetchImpl = globa
   const data = json ? await res.json().catch(() => ({})) : {};
   if (!res.ok) {
     const msg = res.status === 401 ? 'Token di Nyxa non valido, scaduto o revocato: creane uno nuovo in NYXA Admin → Profilo → Token di accesso'
+      : res.status === 403 && data.code === '2fa_enrollment_required' ? 'Il profilo Nyxa del token deve attivare la verifica in due passaggi: entra in NYXA Admin con quel profilo e registra l\'authenticator'
       : res.status === 403 ? (data.error || `Il token non ha il permesso necessario${data.permission ? ` (${data.permission})` : ''}`)
         : res.status === 404 && !json ? 'A questo indirizzo non risponde il pannello di Nyxa (o la versione di Nyxa non ha ancora le API del gestionale)'
           : data.error || `Errore ${res.status}`;
