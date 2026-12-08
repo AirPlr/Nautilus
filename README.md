@@ -42,6 +42,9 @@ npm start
 
 Nautilus si apre su <http://127.0.0.1:4780>. Al primo avvio si crea l'azienda, si sceglie **come vende** e si crea l'utente amministratore.
 
+**Su un NAS o un server** (Docker): `docker compose up -d --build`, poi `http://IP-DEL-NAS:4780` dai PC dell'ufficio.
+Guida completa, con Nyxa in cloud e le cartelle di Easyfatt: [docs/nas.md](docs/nas.md).
+
 Variabili d'ambiente utili:
 
 | Variabile | Default | A cosa serve |

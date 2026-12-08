@@ -303,7 +303,7 @@ function Nyxa() {
         <p className="muted small" style={{ marginTop: 0 }}>Porta in Nautilus tutto quello che succede su Nyxa: le aziende e le loro fatture (in bozza, da emettere elettronicamente da qui), gli abbonati privati, i pagamenti online, le richieste di assistenza. Da Nautilus mandi i solleciti di pagamento e le mail alla mailing list.</p>
         <div className="form-grid">
           <div className="c12"><Spunta label="Connettore attivo" checked={v.attivo} onChange={(x) => set('attivo', x)} disabled={!admin} /></div>
-          <Campo label="Indirizzo di Nyxa" className="c6"><Input value={v.url || ''} onChange={(e) => set('url', e.target.value)} placeholder="https://admin.nyxa.it" disabled={!admin} /></Campo>
+          <Campo label="Indirizzo di Nyxa" className="c6" hint="Quello del sito: Nautilus usa le API del pannello admin, in uscita su HTTPS"><Input value={v.url || ''} onChange={(e) => set('url', e.target.value)} placeholder="https://www.nyxa.it" disabled={!admin} /></Campo>
           <Campo label="Token di accesso" className="c6" hint={v.token_impostato ? 'Già salvato (cifrato). Scrivine uno nuovo solo per sostituirlo.' : 'Crealo in Nyxa Admin → Profilo → Token di accesso, con i permessi elencati qui sotto.'}>
             <Input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder={v.token_impostato ? '•••••••••••• salvato' : 'nyxa_lla_…'} autoComplete="off" disabled={!admin} />
           </Campo>

@@ -26,7 +26,7 @@ function salvaConfig(input) {
   const att = db.getSetting('nyxa', {});
   const next = { ...att };
   for (const k of ['attivo', 'url', 'importa_aziende', 'importa_fatture', 'segna_pagate', 'aliquota_perc', 'importi_iva_inclusa', 'sync_automatico_minuti', 'importa_privati', 'importa_pagamenti', 'importa_ticket', 'incassa_da_nyxa']) if (input[k] !== undefined) next[k] = input[k];
-  if (next.url) next.url = String(next.url).trim().replace(/\/+$/, '');
+  if (next.url) next.url = normalizzaUrl(next.url);
   if (input.token) {
     if (!/^nyxa_lla_/.test(input.token)) throw errore(400, 'Il token di Nyxa inizia con «nyxa_lla_»: crealo in NYXA Admin → Profilo → Token di accesso');
     next.token = cifra(input.token.trim());
@@ -36,20 +36,70 @@ function salvaConfig(input) {
 }
 const pubblica = () => { const c = db.getSetting('nyxa', {}); return { ...c, token: undefined, token_impostato: !!c.token }; };
 
+/**
+ * Indirizzo di Nyxa ridotto all'origine: si accetta anche «www.nyxa.it», «https://www.nyxa.it/admin» o il link della pagina di login.
+ * Fuori dalla rete locale solo https: il token viaggia in ogni richiesta.
+ */
+function normalizzaUrl(v) {
+  let t = String(v || '').trim();
+  if (!t) return '';
+  if (!/^[a-z]+:\/\//i.test(t)) t = `https://${t}`;
+  let u;
+  try { u = new URL(t); } catch { throw errore(400, 'Indirizzo di Nyxa non valido: scrivi per esempio https://www.nyxa.it'); }
+  const locale = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(u.hostname);
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && locale)) throw errore(400, 'L\'indirizzo di Nyxa deve iniziare con https://');
+  return u.origin;
+}
+
+// Stesso sito a meno del «www.»: l'unico reindirizzamento che si segue portandosi dietro il token.
+const stessoSito = (a, b) => a.protocol === b.protocol && a.hostname.replace(/^www\./, '') === b.hostname.replace(/^www\./, '');
+
 async function chiama(percorso, { method = 'GET', body } = {}, fetchImpl = globalThis.fetch) {
   const c = config();
   if (!c.url || !c.token) throw errore(400, 'Configura indirizzo e token di Nyxa in Impostazioni → Connettore Nyxa');
-  const res = await fetchImpl(`${c.url}/api/admin${percorso}`, {
-    method, headers: { Authorization: `Bearer ${c.token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20000),
-  });
-  const data = await res.json().catch(() => ({}));
+  let base = c.url;
+  let res;
+  for (let giro = 0; ; giro++) {
+    try {
+      res = await fetchImpl(`${base}/api/admin${percorso}`, {
+        method, redirect: 'manual',
+        headers: { Authorization: `Bearer ${c.token}`, 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'Nautilus' },
+        body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20000),
+      });
+    } catch (e) {
+      const causa = e?.cause?.code || e?.name || '';
+      const msg = causa === 'TimeoutError' ? 'Nyxa non ha risposto entro 20 secondi'
+        : /ENOTFOUND|EAI_AGAIN/.test(causa) ? `Non trovo ${new URL(base).hostname}: questo computer non risolve il nome (DNS o connessione internet)`
+          : /CERT|SELF_SIGNED|UNABLE_TO_VERIFY/.test(causa) ? 'Il certificato HTTPS di Nyxa non risulta valido da questo computer (data e ora del NAS corrette?)'
+            : `Nyxa non raggiungibile da questo computer (${causa || e.message}): controlla connessione e firewall`;
+      throw errore(502, msg);
+    }
+    // www.nyxa.it ↔ nyxa.it: si segue una volta e si ricorda l'indirizzo giusto. Altri reindirizzamenti no: il token resta a casa.
+    if (res.status >= 300 && res.status < 400) {
+      const dove = res.headers.get('location');
+      const da = new URL(base);
+      let a = null; try { a = dove ? new URL(dove, base) : null; } catch { a = null; }
+      if (giro === 0 && a && stessoSito(da, a) && a.origin !== da.origin) {
+        base = a.origin;
+        db.setSetting('nyxa', { ...db.getSetting('nyxa', {}), url: base });
+        continue;
+      }
+      throw errore(502, `Nyxa rimanda a ${a ? a.origin : 'un altro indirizzo'}: scrivi quello in Impostazioni → Connettore Nyxa`);
+    }
+    break;
+  }
+  const json = (res.headers.get('content-type') || '').includes('json');
+  const data = json ? await res.json().catch(() => ({})) : {};
   if (!res.ok) {
-    const msg = res.status === 401 ? 'Token di Nyxa non valido o scaduto' : res.status === 403 ? `Il token non ha il permesso necessario${data.permission ? ` (${data.permission})` : ''}` : data.error || `Errore ${res.status}`;
+    const msg = res.status === 401 ? 'Token di Nyxa non valido, scaduto o revocato: creane uno nuovo in NYXA Admin → Profilo → Token di accesso'
+      : res.status === 403 ? (data.error || `Il token non ha il permesso necessario${data.permission ? ` (${data.permission})` : ''}`)
+        : res.status === 404 && !json ? 'A questo indirizzo non risponde il pannello di Nyxa (o la versione di Nyxa non ha ancora le API del gestionale)'
+          : data.error || `Errore ${res.status}`;
     // Gli errori di merito (400, 404, 409, 429: «già inviato», «già pagata»…) arrivano all'utente così come sono.
-    const status = [400, 404, 409, 429].includes(res.status) ? res.status : 502;
+    const status = [400, 404, 409, 429].includes(res.status) && json ? res.status : 502;
     throw errore(status, status === 502 ? `Nyxa: ${msg}` : msg);
   }
+  if (!json) throw errore(502, 'Nyxa: risposta inattesa (non è il pannello di Nyxa?)');
   return data;
 }
 
@@ -246,4 +296,4 @@ async function sincronizza(fetchImpl) {
   return esito;
 }
 
-module.exports = { config, salvaConfig, pubblica, prova, sincronizza, chiama, clienteDaAzienda, clienteDaPrivato, incassaDocumento, dopoEmissione, ID_PRIVATO };
+module.exports = { normalizzaUrl, config, salvaConfig, pubblica, prova, sincronizza, chiama, clienteDaAzienda, clienteDaPrivato, incassaDocumento, dopoEmissione, ID_PRIVATO };
