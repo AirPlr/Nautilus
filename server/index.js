@@ -55,6 +55,12 @@ function avviaControlli() {
       const nx = db.getSetting('nyxa', {});
       if (nx.attivo && nx.sync_automatico_minuti > 0 && ora - ultimo.nyxa >= nx.sync_automatico_minuti * 60e3) { ultimo.nyxa = ora; await require('./lib/nyxa').sincronizza(); }
     } catch (e) { db.log('controlli', e.message, 'avviso'); }
+    // Solleciti automatici: una volta al giorno, dalle 9 (se accesi in Impostazioni → Solleciti).
+    try {
+      const so = db.getSetting('solleciti', {});
+      const adesso = new Date();
+      if (so.automatici && adesso.getHours() >= 9 && String(so.ultimo_giro || '').slice(0, 10) !== adesso.toISOString().slice(0, 10)) await require('./lib/solleciti').giroAutomatico();
+    } catch (e) { db.log('solleciti', e.message, 'avviso'); }
   };
   return setInterval(giro, 60e3).unref();
 }

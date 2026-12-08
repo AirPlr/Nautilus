@@ -3,8 +3,12 @@
 // - Fatture Nyxa → fatture in bozza in Nautilus (una riga con descrizione e importo), da controllare ed emettere:
 //   da lì vanno a Easyfatt e allo SdI. Ogni fattura Nyxa si importa una volta sola (nyxa_ref).
 // - Facoltativo: quando in Nautilus una fattura importata risulta incassata, la si segna pagata anche in Nyxa.
-// Autenticazione: token di accesso di lunga durata di NYXA Admin (nyxa_lla_…) con i permessi
-// companies.view e billing.view (più billing.manage per «segna pagate»). Il token si salva cifrato.
+// - Privati abbonati → clienti privati con il loro abbonamento (Variante, prezzo, rinnovo, pagamento in sospeso).
+// - Registro dei pagamenti (Revolut Pay) → pagamenti online; una fattura pagata online risulta incassata anche qui.
+// - Messaggi dell'assistenza → ticket (lib/assistenza.js); le risposte ai ticket di Nyxa partono da Nyxa.
+// - Solleciti e mailing list passano dall'API di Nyxa (lib/solleciti.js, rotte /mailing).
+// Autenticazione: token di accesso di lunga durata di NYXA Admin (nyxa_lla_…) con i permessi companies.view,
+// billing.view (billing.manage per «segna pagate» e i solleciti), support.manage e campaigns.manage. Il token si salva cifrato.
 const db = require('../db');
 const { cifra, decifra } = require('./segreti');
 const documenti = require('./documenti');
@@ -21,7 +25,7 @@ function config() {
 function salvaConfig(input) {
   const att = db.getSetting('nyxa', {});
   const next = { ...att };
-  for (const k of ['attivo', 'url', 'importa_aziende', 'importa_fatture', 'segna_pagate', 'aliquota_perc', 'importi_iva_inclusa', 'sync_automatico_minuti']) if (input[k] !== undefined) next[k] = input[k];
+  for (const k of ['attivo', 'url', 'importa_aziende', 'importa_fatture', 'segna_pagate', 'aliquota_perc', 'importi_iva_inclusa', 'sync_automatico_minuti', 'importa_privati', 'importa_pagamenti', 'importa_ticket', 'incassa_da_nyxa']) if (input[k] !== undefined) next[k] = input[k];
   if (next.url) next.url = String(next.url).trim().replace(/\/+$/, '');
   if (input.token) {
     if (!/^nyxa_lla_/.test(input.token)) throw errore(400, 'Il token di Nyxa inizia con «nyxa_lla_»: crealo in NYXA Admin → Profilo → Token di accesso');
@@ -42,7 +46,9 @@ async function chiama(percorso, { method = 'GET', body } = {}, fetchImpl = globa
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const msg = res.status === 401 ? 'Token di Nyxa non valido o scaduto' : res.status === 403 ? `Il token non ha il permesso necessario${data.permission ? ` (${data.permission})` : ''}` : data.error || `Errore ${res.status}`;
-    throw errore(502, `Nyxa: ${msg}`);
+    // Gli errori di merito (400, 404, 409, 429: «già inviato», «già pagata»…) arrivano all'utente così come sono.
+    const status = [400, 404, 409, 429].includes(res.status) ? res.status : 502;
+    throw errore(status, status === 502 ? `Nyxa: ${msg}` : msg);
   }
   return data;
 }
@@ -66,11 +72,101 @@ function clienteDaAzienda(a) {
   };
 }
 
+// Privato di Nyxa → cliente privato. «Nome e cognome» è un campo unico in Nyxa: l'ultima parola è il cognome.
+const ID_PRIVATO = (id) => `u:${id}`;
+function clienteDaPrivato(u) {
+  const parti = String(u.name || '').trim().split(/\s+/).filter(Boolean);
+  const cognome = parti.length > 1 ? parti.pop() : '';
+  return {
+    nyxa_id: ID_PRIVATO(u.id), tipo: 'privato', nome: parti.join(' '), cognome, codice_fiscale: u.fiscalCode || '',
+    email: u.email || '', cellulare: u.phone || '', fonte: 'Nyxa', tag: 'nyxa,privato',
+    stato: u.status === 'pending_payment' ? 'prospect' : ['cancelled', 'left', 'suspended'].includes(u.status) ? 'inattivo' : 'cliente',
+  };
+}
+
+function salvaAbbonamento(u, clienteId) {
+  const st = u.paymentState || {};
+  const dati = {
+    cliente_id: clienteId, piano: u.plan || '', periodo: u.billingPeriod || 'monthly', stato: u.status || '', pagante: u.payer ? 1 : 0,
+    prezzo: Number(u.price) || 0, rinnovo_auto: u.autoRenew === false ? 0 : 1, pagato_fino: u.paidUntil || null,
+    prossimo_rinnovo: u.nextRenewal?.date || null, prossimo_importo: Number(u.nextRenewal?.amount) || 0,
+    in_ritardo_dal: st.dueAt || null, prossimo_tentativo: st.nextAttemptAt || null, chiusura_il: st.deleteAt || null, tentativi_falliti: st.failures || 0,
+    iniziato_il: u.subscriptionStartedAt || u.createdAt || null, disdetto_il: u.cancelledAt || null, tipo_prezzo: u.pricingKind || '',
+    ultimo_sollecito_il: u.lastReminderAt || null, aggiornato_il: new Date().toISOString(),
+  };
+  const es = db.get('SELECT id FROM abbonamenti WHERE nyxa_id = ?', String(u.id));
+  if (es) db.update('abbonamenti', es.id, dati); else db.insert('abbonamenti', { ...dati, nyxa_id: String(u.id) });
+}
+
+const TIPI_PAGAMENTO = { subscription: 'Abbonamento', 'subscription-renewal': 'Rinnovo', renewal: 'Rinnovo', 'subscription-overdue': 'Rinnovo in ritardo', 'plan-upgrade': 'Cambio di Variante', invoice: 'Fattura' };
+
+/** Segna incassate le scadenze aperte di un documento (pagamento arrivato da Nyxa). → true se ha cambiato qualcosa */
+function incassaDocumento(docId, quando, nota) {
+  const aperte = db.all('SELECT id FROM scadenze WHERE documento_id = ? AND pagato_il IS NULL', docId);
+  if (!aperte.length) return false;
+  const giorno = String(quando || new Date().toISOString()).slice(0, 10);
+  for (const s of aperte) db.update('scadenze', s.id, { pagato_il: giorno, note: nota });
+  const d = db.get('SELECT cliente_id, numero, sezionale FROM documenti WHERE id = ?', docId);
+  if (d?.cliente_id) db.insert('attivita', { cliente_id: d.cliente_id, tipo: 'sistema', testo: `Fattura n. ${d.numero}${d.sezionale ? '/' + d.sezionale : ''} incassata: ${nota}` });
+  return true;
+}
+const docDaFatturaNyxa = (companyId, invoiceId) => db.get("SELECT id FROM documenti WHERE nyxa_ref = ? AND stato = 'emesso'", JSON.stringify({ companyId: String(companyId), invoiceId: String(invoiceId) }));
+
+async function sincronizzaPrivati(c, esito, fetchImpl) {
+  const elenco = (await chiama('/billing/subscribers', {}, fetchImpl)).subscribers || [];
+  esito.privati.letti = elenco.length;
+  db.tx(() => {
+    for (const u of elenco) {
+      // Solo chi paga o deve pagare: gli account gratuiti (inviti, MicroFlash) non sono clienti da fatturare.
+      if (!u.payer && !['pending_payment', 'past_due'].includes(u.status)) continue;
+      const r = clienti.unisciDaFonteEsterna(clienteDaPrivato(u), 'nyxa');
+      if (r === 'nuovo') esito.privati.nuovi++; else if (r === 'aggiornato') esito.privati.aggiornati++;
+      const cli = db.get('SELECT id FROM clienti WHERE nyxa_id = ?', ID_PRIVATO(u.id)) || (u.fiscalCode && db.get('SELECT id FROM clienti WHERE codice_fiscale = ?', u.fiscalCode));
+      if (!cli) continue;
+      if (!db.get('SELECT nyxa_id FROM clienti WHERE id = ?', cli.id).nyxa_id) db.update('clienti', cli.id, { nyxa_id: ID_PRIVATO(u.id) });
+      salvaAbbonamento(u, cli.id);
+      esito.privati.abbonamenti++;
+    }
+  });
+}
+
+async function sincronizzaPagamenti(c, esito, fetchImpl) {
+  // Si riparte da due giorni prima dell'ultima lettura: i pagamenti in attesa cambiano stato dopo.
+  const since = c.ultimo_ledger ? new Date(new Date(c.ultimo_ledger).getTime() - 2 * 86400e3).toISOString() : null;
+  const inizio = new Date().toISOString();
+  const elenco = (await chiama(`/billing/ledger${since ? `?since=${encodeURIComponent(since)}` : ''}`, {}, fetchImpl)).payments || [];
+  db.tx(() => {
+    for (const p of elenco) {
+      const sog = p.subject || {};
+      const nyxaCli = sog.type === 'private' ? ID_PRIVATO(sog.id) : sog.type === 'company' ? String(sog.id) : null;
+      const cli = nyxaCli ? db.get('SELECT id FROM clienti WHERE nyxa_id = ?', nyxaCli) : null;
+      const dati = {
+        cliente_id: cli?.id || null, soggetto: sog.type || '', tipo: p.kind || '', descrizione: TIPI_PAGAMENTO[p.kind] || p.kind || 'Pagamento',
+        importo: Number(p.amount) || 0, stato: p.status || 'pending', fornitore: p.provider || '', riferimento: p.reference || '',
+        creato_il: p.createdAt || null, pagato_il: p.paidAt || null, nyxa_fattura_id: p.invoiceId || null, aggiornato_il: new Date().toISOString(),
+      };
+      const es = db.get('SELECT id, stato FROM pagamenti_online WHERE nyxa_id = ?', String(p.id));
+      if (es) db.update('pagamenti_online', es.id, dati); else { db.insert('pagamenti_online', { ...dati, nyxa_id: String(p.id) }); esito.pagamenti.nuovi++; }
+      // Fattura di un'azienda pagata online: incassata anche in Nautilus.
+      if (c.incassa_da_nyxa !== false && p.status === 'paid' && p.invoiceId && sog.type === 'company') {
+        const d = docDaFatturaNyxa(sog.id, p.invoiceId);
+        if (d) {
+          db.run('UPDATE pagamenti_online SET documento_id = ? WHERE nyxa_id = ?', [d.id, String(p.id)]);
+          if (incassaDocumento(d.id, p.paidAt, `pagata online su Nyxa (${p.reference || p.provider || 'Revolut Pay'})`)) esito.incassate++;
+        }
+      }
+    }
+  });
+  esito.pagamenti.letti = elenco.length;
+  db.setSetting('nyxa', { ...db.getSetting('nyxa', {}), ultimo_ledger: inizio });
+}
+
 /** Sincronizza: aziende → clienti, fatture → bozze. → { aziende:{nuove,aggiornate}, fatture:{importate}, pagate, errori } */
 async function sincronizza(fetchImpl) {
   const c = config();
   if (!c.attivo) throw errore(400, 'Il connettore Nyxa è spento');
-  const esito = { aziende: { lette: 0, nuove: 0, aggiornate: 0 }, fatture: { lette: 0, importate: 0 }, pagate: 0, errori: [] };
+  const esito = { aziende: { lette: 0, nuove: 0, aggiornate: 0 }, fatture: { lette: 0, importate: 0 }, privati: { letti: 0, nuovi: 0, aggiornati: 0, abbonamenti: 0 },
+    pagamenti: { letti: 0, nuovi: 0 }, incassate: 0, ticket: { nuovi: 0, aggiornati: 0 }, pagate: 0, errori: [] };
   const aziende = (await chiama('/companies', {}, fetchImpl)).filter((a) => !a.isDemo && !a.poolOf);
   esito.aziende.lette = aziende.length;
   if (c.importa_aziende !== false) {
@@ -90,6 +186,10 @@ async function sincronizza(fetchImpl) {
       for (const inv of elenco) {
         esito.fatture.lette++;
         const ref = JSON.stringify({ companyId: String(a.id), invoiceId: String(inv.id) });
+        if (inv.paidAt && c.incassa_da_nyxa !== false) {
+          const d = docDaFatturaNyxa(a.id, inv.id);
+          if (d && incassaDocumento(d.id, inv.paidAt, 'risulta pagata su Nyxa')) esito.incassate++;
+        }
         if (!cliente || db.get('SELECT 1 FROM documenti WHERE nyxa_ref = ?', ref)) continue;
         // L'importo in Nyxa è il totale da incassare: se è IVA inclusa (impostazione) si scorpora.
         const aliquota = c.aliquota_perc ?? 22;
@@ -107,6 +207,11 @@ async function sincronizza(fetchImpl) {
       }
     }
   }
+  // Ogni parte va avanti anche se un'altra non riesce (per esempio un permesso che manca al token).
+  const parte = async (nome, fn) => { try { await fn(); } catch (e) { esito.errori.push(`${nome}: ${e.message}`); } };
+  if (c.importa_privati !== false) await parte('Privati', () => sincronizzaPrivati(c, esito, fetchImpl));
+  if (c.importa_pagamenti !== false) await parte('Pagamenti', () => sincronizzaPagamenti(c, esito, fetchImpl));
+  if (c.importa_ticket !== false) await parte('Assistenza', async () => { esito.ticket = await require('./assistenza').daNyxa(fetchImpl); });
   if (c.segna_pagate) {
     const pagate = db.all(`SELECT d.id, d.nyxa_ref, MAX(s.pagato_il) AS pagato_il FROM documenti d JOIN scadenze s ON s.documento_id = d.id
       WHERE d.nyxa_ref IS NOT NULL AND d.stato = 'emesso' GROUP BY d.id HAVING SUM(s.pagato_il IS NULL) = 0`);
@@ -122,8 +227,8 @@ async function sincronizza(fetchImpl) {
     db.setSetting('nyxa_pagate', [...fatte]);
   }
   db.setSetting('nyxa', { ...db.getSetting('nyxa', {}), ultimo_sync: new Date().toISOString() });
-  db.log('nyxa', `Sincronizzazione: ${esito.aziende.nuove} clienti nuovi, ${esito.aziende.aggiornate} aggiornati, ${esito.fatture.importate} fatture importate, ${esito.pagate} pagamenti inviati${esito.errori.length ? `, ${esito.errori.length} errori` : ''}`, esito.errori.length ? 'avviso' : 'info');
+  db.log('nyxa', `Sincronizzazione: ${esito.aziende.nuove + esito.privati.nuovi} clienti nuovi, ${esito.aziende.aggiornate + esito.privati.aggiornati} aggiornati, ${esito.fatture.importate} fatture importate, ${esito.pagamenti.nuovi} pagamenti, ${esito.incassate} fatture incassate, ${esito.ticket.nuovi} ticket nuovi${esito.errori.length ? `, ${esito.errori.length} errori` : ''}`, esito.errori.length ? 'avviso' : 'info');
   return esito;
 }
 
-module.exports = { config, salvaConfig, pubblica, prova, sincronizza, clienteDaAzienda };
+module.exports = { config, salvaConfig, pubblica, prova, sincronizza, chiama, clienteDaAzienda, clienteDaPrivato, incassaDocumento, ID_PRIVATO };

@@ -15,6 +15,9 @@ const nyxa = require('../lib/nyxa');
 const email = require('../lib/email');
 const pdf = require('../lib/pdf');
 const easyfatt = require('../lib/easyfatt');
+const assistenza = require('../lib/assistenza');
+const solleciti = require('../lib/solleciti');
+const cassa = require('../lib/cassa');
 const { DEFAULT_SETTINGS, CANALI, canaliVendita } = require('../seed');
 
 const r = express.Router();
@@ -79,6 +82,12 @@ r.get('/clienti/:id', tutti, (req, res) => {
   const c = clienti.scheda(id(req), req.utente);
   if (!c) throw errore(404, 'Cliente non trovato');
   if (req.utente.ruolo === 'consulente') { c.documenti = []; c.scadenze = []; delete c.statistiche.fatturato; delete c.statistiche.da_incassare; }
+  else {
+    c.abbonamenti = db.all('SELECT * FROM abbonamenti WHERE cliente_id = ? ORDER BY aggiornato_il DESC', c.id);
+    c.pagamenti_online = db.all('SELECT * FROM pagamenti_online WHERE cliente_id = ? ORDER BY COALESCE(pagato_il, creato_il) DESC LIMIT 50', c.id);
+    c.solleciti = solleciti.storico({ cliente_id: c.id, limite: 50 });
+  }
+  c.ticket = db.all("SELECT id, numero, oggetto, stato, priorita, categoria, creato_il, prima_risposta_il, scade_il FROM ticket WHERE cliente_id = ? ORDER BY stato IN ('risolto','chiuso'), creato_il DESC LIMIT 50", c.id);
   res.json(c);
 });
 r.put('/clienti/:id', tutti, (req, res) => res.json(clienti.modifica(id(req), req.body || {}, req.utente)));
@@ -327,7 +336,7 @@ r.get('/report/acquisti.csv', ufficio, (req, res) => {
 });
 
 // ── Impostazioni ───────────────────────────────────────────────────────────────
-const SEZIONI = ['azienda', 'documenti', 'followup', 'appuntamenti', 'easyfatt', 'sdi', 'vendite'];
+const SEZIONI = ['azienda', 'documenti', 'followup', 'appuntamenti', 'easyfatt', 'sdi', 'vendite', 'solleciti', 'assistenza'];
 r.get('/impostazioni', tutti, (req, res) => res.json(Object.fromEntries(SEZIONI.map((s) => [s, db.getSetting(s, DEFAULT_SETTINGS[s])]))));
 r.put('/impostazioni/:sezione', ufficio, (req, res) => {
   const s = req.params.sezione;
@@ -359,6 +368,94 @@ r.get('/nyxa', ufficio, (req, res) => res.json(nyxa.pubblica()));
 r.put('/nyxa', admin, (req, res) => res.json(nyxa.salvaConfig(req.body || {})));
 r.post('/nyxa/prova', admin, async (req, res) => res.json(await nyxa.prova()));
 r.post('/nyxa/sincronizza', ufficio, async (req, res) => res.json(await nyxa.sincronizza()));
+
+// ── Abbonamenti dei privati e pagamenti online (da Nyxa) ──────────────────────────
+const NOME_C = `CASE WHEN c.tipo = 'privato' AND (c.nome <> '' OR c.cognome <> '') THEN trim(c.cognome || ' ' || c.nome) ELSE c.ragione_sociale END`;
+r.get('/abbonamenti', ufficio, (req, res) => {
+  const p = { stato: req.query.stato || null, q: req.query.q ? `%${req.query.q}%` : null, piano: req.query.piano || null };
+  const filtroStato = { attivi: "a.stato = 'active'", sospesi: "a.stato IN ('past_due','pending_payment')", disdetta: "a.stato = 'active' AND a.rinnovo_auto = 0", chiusi: "a.stato IN ('cancelled','left','suspended','paused')" }[p.stato] || '1';
+  res.json({
+    abbonamenti: db.all(`SELECT a.*, ${NOME_C} AS cliente_nome, c.email, c.codice_fiscale, c.cellulare,
+        (SELECT COALESCE(SUM(importo),0) FROM pagamenti_online x WHERE x.cliente_id = a.cliente_id AND x.stato = 'paid') AS pagato_totale
+      FROM abbonamenti a JOIN clienti c ON c.id = a.cliente_id
+      WHERE ${filtroStato} AND (@piano IS NULL OR a.piano = @piano) AND (@q IS NULL OR c.nome LIKE @q OR c.cognome LIKE @q OR c.email LIKE @q OR c.codice_fiscale LIKE @q)
+      ORDER BY a.stato = 'past_due' DESC, a.stato = 'pending_payment' DESC, a.prossimo_rinnovo LIMIT 5000`, [p]),
+    kpi: cassa.kpiAbbonamenti(),
+  });
+});
+r.get('/pagamenti-online', ufficio, (req, res) => {
+  const p = { dal: req.query.dal || '0000-01-01', al: `${req.query.al || '9999-12-31'}T99`, stato: req.query.stato || null, soggetto: req.query.soggetto || null, cli: req.query.cliente_id ? Number(req.query.cliente_id) : null };
+  res.json(db.all(`SELECT x.*, ${NOME_C} AS cliente_nome, c.codice_fiscale, c.partita_iva, d.numero AS documento_numero, d.sezionale AS documento_sezionale, d.stato AS documento_stato
+    FROM pagamenti_online x LEFT JOIN clienti c ON c.id = x.cliente_id LEFT JOIN documenti d ON d.id = x.documento_id
+    WHERE COALESCE(x.pagato_il, x.creato_il) BETWEEN @dal AND @al AND (@stato IS NULL OR x.stato = @stato) AND (@soggetto IS NULL OR x.soggetto = @soggetto) AND (@cli IS NULL OR x.cliente_id = @cli)
+    ORDER BY COALESCE(x.pagato_il, x.creato_il) DESC LIMIT 5000`, [p]));
+});
+// Registro degli incassi online (corrispettivi): importi IVA inclusa con lo scorporo all'aliquota indicata.
+r.get('/pagamenti-online.csv', ufficio, (req, res) => {
+  const aliq = Number(req.query.aliquota ?? 22);
+  const righe = db.all(`SELECT substr(x.pagato_il,1,10) AS data, x.descrizione, x.riferimento, ${NOME_C} AS cliente, c.codice_fiscale, c.partita_iva, x.importo,
+      CASE WHEN x.documento_id IS NOT NULL THEN 'fattura ' || d.numero ELSE '' END AS documento
+    FROM pagamenti_online x LEFT JOIN clienti c ON c.id = x.cliente_id LEFT JOIN documenti d ON d.id = x.documento_id
+    WHERE x.stato = 'paid' AND x.pagato_il BETWEEN ? AND ? ORDER BY x.pagato_il`, [req.query.dal || '0000-01-01', `${req.query.al || '9999-12-31'}T99`])
+    .map((x) => { const imp = Math.round((x.importo / (1 + aliq / 100)) * 100) / 100; return { ...x, imponibile: imp, iva: Math.round((x.importo - imp) * 100) / 100 }; });
+  res.type('text/csv').attachment('incassi-online.csv').send(report.csv(righe, [['data', 'Data'], ['descrizione', 'Descrizione'], ['riferimento', 'Riferimento'], ['cliente', 'Cliente'], ['codice_fiscale', 'Codice fiscale'], ['partita_iva', 'P.IVA'], ['importo', 'Totale'], ['imponibile', `Imponibile (IVA ${aliq}%)`], ['iva', 'IVA'], ['documento', 'Fattura']]));
+});
+// Fattura per un pagamento online (per esempio un privato che la chiede): bozza con l'importo IVA inclusa scorporato.
+r.post('/pagamenti-online/:id/fattura', ufficio, (req, res) => {
+  const x = db.get('SELECT * FROM pagamenti_online WHERE id = ?', id(req));
+  if (!x) throw errore(404, 'Pagamento non trovato');
+  if (x.stato !== 'paid') throw errore(409, 'Si fattura solo un pagamento incassato');
+  if (x.documento_id) throw errore(409, 'Questo pagamento ha già la sua fattura');
+  if (!x.cliente_id) throw errore(400, 'Il pagamento non è collegato a un cliente: sincronizza Nyxa');
+  const aliq = Number(req.body?.aliquota_perc ?? 22);
+  const d = documenti.crea({
+    tipo: 'fattura', cliente_id: x.cliente_id, causale: `NYXA — ${x.descrizione}`, modalita_pagamento: 'MP08',
+    note_interne: `Pagamento online ${x.riferimento || x.nyxa_id} del ${String(x.pagato_il).slice(0, 10)}`,
+    righe: [{ descrizione: `${x.descrizione} NYXA`, quantita: 1, prezzo: Math.round((x.importo / (1 + aliq / 100)) * 100) / 100, aliquota_perc: aliq }],
+  }, req.utente.id);
+  db.update('pagamenti_online', x.id, { documento_id: d.id });
+  res.status(201).json(d);
+});
+
+// ── Cassa e solleciti ──────────────────────────────────────────────────────────────
+r.get('/cassa', ufficio, (req, res) => res.json(cassa.riepilogo(req.query)));
+r.put('/cassa/saldo', ufficio, (req, res) => res.json(cassa.salvaSaldo(req.body?.importo, req.body?.il)));
+r.get('/solleciti', ufficio, (req, res) => res.json(solleciti.daSollecitare()));
+r.get('/solleciti/storico', ufficio, (req, res) => res.json(solleciti.storico(req.query)));
+r.post('/solleciti', ufficio, async (req, res) => res.status(201).json(await solleciti.sollecita(req.body || {}, req.utente)));
+r.post('/solleciti/giro', ufficio, async (req, res) => res.json(await solleciti.giroAutomatico({ forza: true })));
+
+// ── Assistenza ─────────────────────────────────────────────────────────────────────
+r.get('/ticket', ufficio, (req, res) => res.json({ ticket: assistenza.elenco(req.query, req.utente), contatori: assistenza.contatori(req.utente), statistiche: assistenza.statistiche() }));
+r.get('/ticket/contatori', ufficio, (req, res) => res.json(assistenza.contatori(req.utente)));
+r.post('/ticket', ufficio, (req, res) => res.status(201).json(assistenza.crea(req.body || {}, req.utente)));
+r.post('/ticket/sincronizza', ufficio, async (req, res) => res.json(await assistenza.daNyxa()));
+r.get('/ticket/:id', ufficio, (req, res) => { const t = assistenza.carica(id(req)); if (!t) throw errore(404, 'Ticket non trovato'); res.json(t); });
+r.put('/ticket/:id', ufficio, (req, res) => res.json(assistenza.modifica(id(req), req.body || {}, req.utente)));
+r.post('/ticket/:id/messaggi', ufficio, async (req, res) => res.status(201).json(await assistenza.rispondi(id(req), req.body || {}, req.utente)));
+r.delete('/ticket/:id', admin, (req, res) => { assistenza.elimina(id(req)); res.json({ ok: true }); });
+
+// ── Mailing list (su Nyxa) ─────────────────────────────────────────────────────────
+// Gli iscritti sono quelli di Nyxa (consenso dato dal modulo Contatti, disiscrizione in ogni email): qui si scrivono e
+// si mandano le mail. Nautilus non tiene copia degli iscritti.
+const mx = (p, o) => nyxa.chiama(`/mailing${p}`, o);
+r.get('/mailing', ufficio, async (req, res) => {
+  const [camp, iscr] = await Promise.all([mx('/campaigns'), mx('/subscribers')]);
+  res.json({ campagne: camp.campaigns || [], attivi: camp.active ?? iscr.stats?.active ?? 0, statistiche: iscr.stats || {} });
+});
+r.get('/mailing/iscritti', ufficio, async (req, res) => res.json(await mx('/subscribers')));
+r.delete('/mailing/iscritti/:sid', admin, async (req, res) => res.json(await mx(`/subscribers/${encodeURIComponent(req.params.sid)}`, { method: 'DELETE' })));
+r.post('/mailing/campagne', ufficio, async (req, res) => res.status(201).json(await mx('/campaigns', { method: 'POST', body: req.body || {} })));
+r.put('/mailing/campagne/:cid', ufficio, async (req, res) => res.json(await mx(`/campaigns/${encodeURIComponent(req.params.cid)}`, { method: 'PUT', body: req.body || {} })));
+r.delete('/mailing/campagne/:cid', ufficio, async (req, res) => res.json(await mx(`/campaigns/${encodeURIComponent(req.params.cid)}`, { method: 'DELETE' })));
+r.post('/mailing/campagne/:cid/duplica', ufficio, async (req, res) => res.status(201).json(await mx(`/campaigns/${encodeURIComponent(req.params.cid)}/duplicate`, { method: 'POST' })));
+r.get('/mailing/campagne/:cid/anteprima', ufficio, async (req, res) => res.json(await mx(`/campaigns/${encodeURIComponent(req.params.cid)}/preview`)));
+r.post('/mailing/campagne/:cid/prova', ufficio, async (req, res) => res.json(await mx(`/campaigns/${encodeURIComponent(req.params.cid)}/test`, { method: 'POST', body: { to: req.body?.a } })));
+r.post('/mailing/campagne/:cid/invia', admin, async (req, res) => {
+  const out = await mx(`/campaigns/${encodeURIComponent(req.params.cid)}/send`, { method: 'POST' });
+  db.log('mailing', `Mail inviata a ${out.total} iscritti`, 'info', req.utente.id);
+  res.json(out);
+});
 
 // Utenti
 r.get('/utenti', admin, (req, res) => res.json(db.all('SELECT * FROM utenti ORDER BY username').map(auth.pubblico)));

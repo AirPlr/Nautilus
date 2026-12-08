@@ -44,14 +44,19 @@ function cruscotto(utente) {
       (SELECT COUNT(*) FROM clienti WHERE creato_il >= date('now','start of month')) AS clienti_nuovi_mese,
       (SELECT COUNT(*) FROM clienti WHERE creato_il >= date('now','start of month','-1 month') AND creato_il < date('now','start of month')) AS clienti_nuovi_mese_prima,
       (SELECT COUNT(*) FROM clienti WHERE nyxa_id IS NOT NULL) AS clienti_piattaforma,
-      (SELECT COALESCE(SUM(importo),0) FROM scadenze WHERE direzione = 'entrata' AND pagato_il >= date('now','start of month')) AS incassato_mese,
+      (SELECT COALESCE(SUM(importo),0) FROM scadenze WHERE direzione = 'entrata' AND pagato_il >= date('now','start of month'))
+        + (SELECT COALESCE(SUM(importo),0) FROM pagamenti_online WHERE stato = 'paid' AND documento_id IS NULL AND pagato_il >= date('now','start of month')) AS incassato_mese,
       (SELECT COUNT(*) FROM documenti WHERE nyxa_ref IS NOT NULL AND stato = 'bozza') AS da_piattaforma_in_bozza,
       (SELECT COUNT(DISTINCT cliente_id) FROM documenti WHERE tipo = 'fattura' AND stato = 'emesso' AND data >= date('now','-12 months')) AS clienti_attivi`);
   const nuoviClienti = db.all(`SELECT id, ${"CASE WHEN tipo = 'privato' AND (nome <> '' OR cognome <> '') THEN trim(cognome || ' ' || nome) ELSE ragione_sociale END"} AS nome, comune, fonte, nyxa_id IS NOT NULL AS da_nyxa, creato_il
     FROM clienti ORDER BY creato_il DESC, id DESC LIMIT 8`);
   const nyxa = db.getSetting('nyxa', {});
+  const abbonamenti = require('./cassa').kpiAbbonamenti();
+  const daSollecitare = require('./solleciti').daSollecitare();
   return { ...out, fatturato: fatt, incassi, sdi, pipeline, andamento, ricevute_da_registrare: ricevuteNuove, notifiche_da_abbinare: notificheLibere,
-    online: { ...online, ultimi_clienti: nuoviClienti, nyxa_attivo: !!nyxa.attivo, nyxa_ultimo_sync: nyxa.ultimo_sync || null } };
+    online: { ...online, ultimi_clienti: nuoviClienti, nyxa_attivo: !!nyxa.attivo, nyxa_ultimo_sync: nyxa.ultimo_sync || null },
+    abbonamenti, assistenza: require('./assistenza').contatori(utente),
+    solleciti: { fatture: daSollecitare.fatture.length, abbonamenti: daSollecitare.abbonamenti.length, totale: daSollecitare.totale } };
 }
 
 /** Report vendite raggruppato: consulente | tipologia | mese | cliente. */

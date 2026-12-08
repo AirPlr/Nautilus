@@ -32,6 +32,16 @@ const DEFAULT_SETTINGS = {
   nyxa: {
     attivo: false, url: '', token: '', // il token si salva cifrato (lib/segreti.js)
     importa_aziende: true, importa_fatture: true, segna_pagate: false, ultimo_sync: null,
+    importa_privati: true, importa_pagamenti: true, importa_ticket: true, incassa_da_nyxa: true,
+  },
+  // Solleciti di pagamento: a mano sempre; in automatico (se acceso) per le fatture scadute, ai giorni indicati dopo la scadenza.
+  // Le fatture dei clienti Nyxa si sollecitano tramite Nyxa; le altre con un'email da Nautilus.
+  solleciti: { automatici: false, giorni: [7, 15, 30], via_email: true, testo: '' },
+  // Assistenza: ore per la prima risposta secondo la priorità, categorie dei ticket, firma delle risposte.
+  assistenza: {
+    sla_ore: { urgente: 4, alta: 8, normale: 24, bassa: 72 },
+    categorie: ['Account e accesso', 'Pagamenti e fatture', 'Abbonamento', 'Problema tecnico', 'Avviso di sicurezza', 'Commerciale', 'Altro'],
+    firma: '',
   },
   email: { host: '', porta: 587, sicuro: false, utente: '', password: '', mittente: '', firma: '' },
   sdi: { progressivo_invio: 0, trasmittente_cf: '' },

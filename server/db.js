@@ -186,6 +186,57 @@ const MIGRATIONS = [
     utente_id INTEGER, il TEXT NOT NULL DEFAULT (datetime('now'))
   );
   `,
+  // 2 — parte dietro Nyxa: abbonamenti dei privati, pagamenti online, solleciti, assistenza
+  `
+  CREATE TABLE abbonamenti (
+    id INTEGER PRIMARY KEY, cliente_id INTEGER NOT NULL REFERENCES clienti(id) ON DELETE CASCADE,
+    nyxa_id TEXT NOT NULL UNIQUE, piano TEXT NOT NULL DEFAULT '', periodo TEXT NOT NULL DEFAULT 'monthly',
+    stato TEXT NOT NULL DEFAULT 'active', pagante INTEGER NOT NULL DEFAULT 1, prezzo REAL NOT NULL DEFAULT 0,
+    rinnovo_auto INTEGER NOT NULL DEFAULT 1, pagato_fino TEXT, prossimo_rinnovo TEXT, prossimo_importo REAL NOT NULL DEFAULT 0,
+    in_ritardo_dal TEXT, prossimo_tentativo TEXT, chiusura_il TEXT, tentativi_falliti INTEGER NOT NULL DEFAULT 0,
+    iniziato_il TEXT, disdetto_il TEXT, tipo_prezzo TEXT NOT NULL DEFAULT '', ultimo_sollecito_il TEXT,
+    aggiornato_il TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX abbonamenti_stato ON abbonamenti(stato);
+
+  CREATE TABLE pagamenti_online (
+    id INTEGER PRIMARY KEY, nyxa_id TEXT NOT NULL UNIQUE, cliente_id INTEGER REFERENCES clienti(id) ON DELETE SET NULL,
+    soggetto TEXT NOT NULL DEFAULT '', tipo TEXT NOT NULL DEFAULT '', descrizione TEXT NOT NULL DEFAULT '',
+    importo REAL NOT NULL DEFAULT 0, stato TEXT NOT NULL DEFAULT 'pending', fornitore TEXT NOT NULL DEFAULT '', riferimento TEXT NOT NULL DEFAULT '',
+    creato_il TEXT, pagato_il TEXT, nyxa_fattura_id TEXT, documento_id INTEGER REFERENCES documenti(id) ON DELETE SET NULL,
+    aggiornato_il TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX pagamenti_online_data ON pagamenti_online(pagato_il);
+
+  CREATE TABLE solleciti (
+    id INTEGER PRIMARY KEY, cliente_id INTEGER REFERENCES clienti(id) ON DELETE CASCADE,
+    documento_id INTEGER REFERENCES documenti(id) ON DELETE CASCADE, abbonamento_id INTEGER REFERENCES abbonamenti(id) ON DELETE CASCADE,
+    canale TEXT NOT NULL DEFAULT 'nyxa' CHECK (canale IN ('nyxa','email','telefono')), automatico INTEGER NOT NULL DEFAULT 0,
+    importo REAL NOT NULL DEFAULT 0, esito TEXT NOT NULL DEFAULT 'inviato', nota TEXT NOT NULL DEFAULT '',
+    utente_id INTEGER REFERENCES utenti(id) ON DELETE SET NULL, il TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX solleciti_documento ON solleciti(documento_id);
+
+  CREATE TABLE ticket (
+    id INTEGER PRIMARY KEY, numero INTEGER NOT NULL UNIQUE, oggetto TEXT NOT NULL DEFAULT '',
+    stato TEXT NOT NULL DEFAULT 'nuovo' CHECK (stato IN ('nuovo','aperto','in_attesa','risolto','chiuso')),
+    priorita TEXT NOT NULL DEFAULT 'normale' CHECK (priorita IN ('bassa','normale','alta','urgente')),
+    categoria TEXT NOT NULL DEFAULT '', canale TEXT NOT NULL DEFAULT 'manuale',
+    cliente_id INTEGER REFERENCES clienti(id) ON DELETE SET NULL, nome TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '',
+    azienda TEXT NOT NULL DEFAULT '', telefono TEXT NOT NULL DEFAULT '', assegnato_a INTEGER REFERENCES utenti(id) ON DELETE SET NULL,
+    nyxa_id TEXT UNIQUE, nyxa_stato TEXT, scade_il TEXT, prima_risposta_il TEXT, risolto_il TEXT, chiuso_il TEXT,
+    creato_il TEXT NOT NULL DEFAULT (datetime('now')), aggiornato_il TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX ticket_stato ON ticket(stato, priorita);
+
+  CREATE TABLE ticket_messaggi (
+    id INTEGER PRIMARY KEY, ticket_id INTEGER NOT NULL REFERENCES ticket(id) ON DELETE CASCADE,
+    tipo TEXT NOT NULL CHECK (tipo IN ('cliente','risposta','nota','sistema')), testo TEXT NOT NULL,
+    autore TEXT NOT NULL DEFAULT '', utente_id INTEGER REFERENCES utenti(id) ON DELETE SET NULL,
+    inviato INTEGER NOT NULL DEFAULT 0, il TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX ticket_messaggi_ticket ON ticket_messaggi(ticket_id);
+  `,
 ];
 
 let db;
