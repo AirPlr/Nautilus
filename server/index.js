@@ -18,7 +18,7 @@ function crea() {
   });
   // I caricamenti di file (in base64) hanno un limite più alto, impostato sulla rotta.
   const json = express.json({ limit: '5mb' });
-  app.use('/api', (req, res, next) => (['/ricezione/carica', '/import/simpcrm'].includes(req.path) ? next() : json(req, res, next)));
+  app.use('/api', (req, res, next) => (['/ricezione/carica', '/import/simpcrm'].includes(req.path) || /^\/piattaforma\/.+\/import(\/preview)?$/.test(req.path) ? next() : json(req, res, next)));
   // Protezione CSRF: ogni richiesta che modifica deve arrivare dall'interfaccia (intestazione dedicata + JSON).
   app.use('/api', (req, res, next) => {
     if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();

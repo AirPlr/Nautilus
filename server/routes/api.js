@@ -18,6 +18,7 @@ const easyfatt = require('../lib/easyfatt');
 const assistenza = require('../lib/assistenza');
 const solleciti = require('../lib/solleciti');
 const cassa = require('../lib/cassa');
+const piattaforma = require('../lib/piattaforma');
 const { DEFAULT_SETTINGS, CANALI, canaliVendita } = require('../seed');
 
 const r = express.Router();
@@ -500,6 +501,14 @@ r.post('/import/simpcrm', admin, express.json({ limit: '200mb' }), (req, res) =>
   const file = path.join(os.tmpdir(), `simpcrm-${Date.now()}.db`);
   fs.writeFileSync(file, Buffer.from(String(req.body?.contenuto || ''), 'base64'));
   try { res.json(require('../lib/importaSimpcrm').importa(file)); } finally { fs.rm(file, () => {}); }
+});
+
+// ── Piattaforma Nyxa ───────────────────────────────────────────────────────────────
+// Il lavoro quotidiano sul pannello admin di Nyxa, da qui: solo le operazioni in elenco (lib/piattaforma.js).
+r.use('/piattaforma', ufficio, (req, res, next) => (/\/import(\/preview)?$/.test(req.path) ? express.json({ limit: '8mb' })(req, res, next) : next()));
+r.all('/piattaforma/*percorso', ufficio, async (req, res) => {
+  const out = await piattaforma.inoltra({ metodo: req.method, percorso: req.path.replace(/^\/piattaforma/, ''), query: req.query, body: req.body, utente: req.utente });
+  res.json(out ?? { ok: true });
 });
 
 module.exports = r;

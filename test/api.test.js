@@ -146,6 +146,10 @@ test('connettore Nyxa: aziende e fatture da un server Nyxa finto', async () => {
     { id: 'demo', name: 'Demo', isDemo: true },
   ]));
   finto.get('/api/admin/companies/az1/invoices', (req, res) => res.json({ invoices: [{ id: 'i1', number: '2026/0007', description: 'Canone NYXA Business — novembre', amount: 240, issuedAt: '2026-11-30T10:00:00Z', paidAt: null }] }));
+  finto.post('/api/admin/companies/az1/import/preview', async (req, res) => {
+    const fd = await new Request('http://x', { method: 'POST', headers: { 'content-type': req.get('content-type') }, body: req, duplex: 'half' }).formData();
+    res.json({ tipo: req.is('multipart/form-data') ? 'multipart' : 'altro', righe: (await fd.get('file').text()).trim().split('\n').length });
+  });
   finto.put('/api/admin/companies/az1/invoices/i1', (req, res) => res.json({ ok: true, ...req.body }));
   const srv = await new Promise((ok) => { const s = finto.listen(0, '127.0.0.1', () => ok(s)); });
   try {
@@ -172,6 +176,15 @@ test('connettore Nyxa: aziende e fatture da un server Nyxa finto', async () => {
     assert.strictEqual(s3.pagate, 1);
     assert.ok(visti.includes('PUT /api/admin/companies/az1/invoices/i1'));
     assert.strictEqual((await chiama('POST', '/nyxa/sincronizza')).data.pagate, 0, 'una volta sola');
+    // piattaforma: elenco aziende tramite Nautilus, operazioni fuori elenco rifiutate, import in multipart
+    const el = await chiama('GET', '/piattaforma/companies');
+    assert.strictEqual(el.status, 200);
+    assert.strictEqual(el.data[0].id, 'az1');
+    assert.strictEqual((await chiama('DELETE', '/piattaforma/companies/az1')).status, 404);
+    const csv = Buffer.from('email,nome\nanna@esempio.it,Anna\n').toString('base64');
+    const imp = await chiama('POST', '/piattaforma/companies/az1/import/preview', { file: { nome: 'persone.csv', base64: csv } });
+    assert.strictEqual(imp.status, 200, JSON.stringify(imp.data));
+    assert.deepStrictEqual(imp.data, { tipo: 'multipart', righe: 2 });
   } finally { srv.close(); }
 });
 

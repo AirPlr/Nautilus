@@ -58,17 +58,18 @@ async function chiama(percorso, { method = 'GET', body } = {}, fetchImpl = globa
   const c = config();
   if (!c.url || !c.token) throw errore(400, 'Configura indirizzo e token di Nyxa in Impostazioni → Connettore Nyxa');
   let base = c.url;
+  const multipart = typeof FormData !== 'undefined' && body instanceof FormData;
   let res;
   for (let giro = 0; ; giro++) {
     try {
       res = await fetchImpl(`${base}/api/admin${percorso}`, {
         method, redirect: 'manual',
-        headers: { Authorization: `Bearer ${c.token}`, 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'Nautilus' },
-        body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20000),
+        headers: { Authorization: `Bearer ${c.token}`, ...(multipart ? {} : { 'Content-Type': 'application/json' }), Accept: 'application/json', 'User-Agent': 'Nautilus' },
+        body: multipart ? body : body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(multipart ? 120000 : 30000),
       });
     } catch (e) {
       const causa = e?.cause?.code || e?.name || '';
-      const msg = causa === 'TimeoutError' ? 'Nyxa non ha risposto entro 20 secondi'
+      const msg = causa === 'TimeoutError' ? 'Nyxa non ha risposto in tempo'
         : /ENOTFOUND|EAI_AGAIN/.test(causa) ? `Non trovo ${new URL(base).hostname}: questo computer non risolve il nome (DNS o connessione internet)`
           : /CERT|SELF_SIGNED|UNABLE_TO_VERIFY/.test(causa) ? 'Il certificato HTTPS di Nyxa non risulta valido da questo computer (data e ora del NAS corrette?)'
             : `Nyxa non raggiungibile da questo computer (${causa || e.message}): controlla connessione e firewall`;
@@ -93,7 +94,8 @@ async function chiama(percorso, { method = 'GET', body } = {}, fetchImpl = globa
   if (!res.ok) {
     const msg = res.status === 401 ? 'Token di Nyxa non valido, scaduto o revocato: creane uno nuovo in NYXA Admin → Profilo → Token di accesso'
       : res.status === 403 && data.code === '2fa_enrollment_required' ? 'Il profilo Nyxa del token deve attivare la verifica in due passaggi: entra in NYXA Admin con quel profilo e registra l\'authenticator'
-      : res.status === 403 ? (data.error || `Il token non ha il permesso necessario${data.permission ? ` (${data.permission})` : ''}`)
+      : res.status === 403 && data.permission ? `Il token di Nyxa non ha il permesso ${data.permission}: aggiungilo al token (e al ruolo del suo profilo) in NYXA Admin`
+        : res.status === 403 ? (data.error || 'Operazione non consentita da Nyxa')
         : res.status === 404 && !json ? 'A questo indirizzo non risponde il pannello di Nyxa (o la versione di Nyxa non ha ancora le API del gestionale)'
           : data.error || `Errore ${res.status}`;
     // Gli errori di merito (400, 404, 409, 429: «già inviato», «già pagata»…) arrivano all'utente così come sono.
