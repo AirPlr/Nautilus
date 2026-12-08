@@ -89,16 +89,16 @@ test('sincronizzazione: privati paganti con abbonamento, pagamenti, ticket', asy
 
 test('fattura pagata online su Nyxa: risulta incassata in Nautilus', async () => {
   const bozza = db.get("SELECT id FROM documenti WHERE nyxa_ref IS NOT NULL");
+  // Il pagamento online è già nel registro: la fattura nasce incassata appena emessa.
   const em = await chiama('POST', `/documenti/${bozza.id}/emetti`);
   assert.strictEqual(em.status, 200, JSON.stringify(em.data));
-  assert.ok(em.data.scadenze.every((x) => !x.pagato_il));
-  db.setSetting('nyxa', { ...db.getSetting('nyxa'), ultimo_ledger: null });
-  const s = (await chiama('POST', '/nyxa/sincronizza')).data;
-  assert.strictEqual(s.incassate, 1);
-  const doc = (await chiama('GET', `/documenti/${bozza.id}`)).data;
-  assert.ok(doc.scadenze.every((x) => x.pagato_il));
+  assert.ok(em.data.scadenze.length && em.data.scadenze.every((x) => x.pagato_il), 'incassata all\'emissione');
   const pag = (await chiama('GET', '/pagamenti-online')).data;
   assert.strictEqual(pag.find((p) => p.nyxa_id === 'pay2').documento_id, bozza.id);
+  // La sincronizzazione successiva non la incassa due volte.
+  db.setSetting('nyxa', { ...db.getSetting('nyxa'), ultimo_ledger: null });
+  const s = (await chiama('POST', '/nyxa/sincronizza')).data;
+  assert.strictEqual(s.incassate, 0);
 });
 
 test('abbonamenti e cassa: MRR, sospesi, rinnovi previsti', async () => {

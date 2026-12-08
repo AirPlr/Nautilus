@@ -27,6 +27,7 @@ export default function Cruscotto() {
   const delta = (o.clienti_nuovi_mese || 0) - (o.clienti_nuovi_mese_prima || 0);
   const specifici = [
     ha('diretta') && K('app', 'agenda', 'Appuntamenti del mese', c.mese.appuntamenti, `${c.mese.vendite} vendite · conversione ${c.mese.conversione}%`),
+    ha('online') && staff && c.abbonamenti?.attivi > 0 && K('mrr', 'ripeti', 'Ricorrente al mese', euroTondo(c.abbonamenti.mrr), `${c.abbonamenti.attivi} abbonati${c.abbonamenti.in_sospeso ? ` · ${c.abbonamenti.in_sospeso} con pagamento in sospeso` : ''}`, c.abbonamenti.in_sospeso ? 'avviso' : ''),
     ha('online') && staff && K('nuovi', 'clienti', 'Clienti nuovi nel mese', o.clienti_nuovi_mese, delta === 0 ? 'come il mese scorso' : `${delta > 0 ? '+' : ''}${delta} rispetto al mese scorso`),
     ha('diretta') && K('venduto', 'euro', 'Venduto nel mese', euroTondo(c.mese.venduto), 'dagli appuntamenti chiusi'),
     ha('online') && staff && K('incassato', 'euro', 'Incassato nel mese', euroTondo(o.incassato_mese), `${o.clienti_attivi} clienti con fatture negli ultimi 12 mesi`),
@@ -144,6 +145,20 @@ export default function Cruscotto() {
               </ul>
             )}
           </Card>}
+          {staff && (c.assistenza?.aperti > 0 || c.solleciti?.fatture + c.solleciti?.abbonamenti > 0) && (
+            <Card titolo="Da seguire" icona="campana" pad={false}>
+              <ul className="lista">
+                {c.assistenza?.aperti > 0 && <li className="cliccabile" onClick={() => vai('/assistenza')}>
+                  <Icona n="cuffie" /><div className="grow"><b>{c.assistenza.aperti} ticket aperti</b><div className="small muted">{c.assistenza.nuovi ? `${c.assistenza.nuovi} da prendere in carico` : 'tutti presi in carico'}{c.assistenza.prioritari ? ` · ${c.assistenza.prioritari} urgenti o alti` : ''}</div></div>
+                  {c.assistenza.scaduti > 0 && <Badge c="rosso">{c.assistenza.scaduti} in ritardo</Badge>}
+                </li>}
+                {c.solleciti?.fatture + c.solleciti?.abbonamenti > 0 && <li className="cliccabile" onClick={() => vai('/solleciti')}>
+                  <Icona n="campana" /><div className="grow"><b>{euro(c.solleciti.totale)} da sollecitare</b><div className="small muted">{[c.solleciti.fatture && `${c.solleciti.fatture} fatture scadute`, c.solleciti.abbonamenti && `${c.solleciti.abbonamenti} abbonati in ritardo`].filter(Boolean).join(' · ')}</div></div>
+                  <Icona n="destra" />
+                </li>}
+              </ul>
+            </Card>
+          )}
           <Card titolo="Promemoria" icona="promemoria" pad={false} azioni={<a className="btn sm" href="#/agenda?tab=promemoria">Gestisci</a>}>
             {c.promemoria.length === 0 ? <Vuoto icona="nota">Nessun promemoria aperto.</Vuoto> : (
               <ul className="lista">

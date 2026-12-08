@@ -1,4 +1,5 @@
-// Scheda del cliente: dati, diario dei contatti, appuntamenti, documenti, trattative, richiami, scadenze, referenti.
+// Scheda del cliente: dati, diario dei contatti, appuntamenti, documenti, trattative, richiami, scadenze,
+// abbonamento e pagamenti online, ticket di assistenza, solleciti, referenti.
 import React, { useState } from 'react';
 import Icona from '../icone.jsx';
 import { Avviso, Badge, BadgeDa, Btn, Campo, Caricamento, Card, Input, Area, Modale, Scelta, SceltaCliente, Tabs, Vuoto, useApp, useAzione, useConferma, useDati, vai } from '../ui.jsx';
@@ -6,6 +7,9 @@ import { del, post, put } from '../api.js';
 import { FASI, STATI_APP, STATI_CLIENTE, STATI_DOC, STATI_SDI, TIPI_CLIENTE, TIPI_DOC, data, dataOra, euro, iniziali, numeroDoc, relativo, MODALITA } from '../formato.js';
 import ClienteForm from './ClienteForm.jsx';
 import AppuntamentoForm from './AppuntamentoForm.jsx';
+import { PIANI, STATI_ABB, STATI_PAG } from './Abbonamenti.jsx';
+import { CANALI as CANALI_SOLL, FinestraSollecito } from './Solleciti.jsx';
+import { Priorita, STATI_TICKET } from './Assistenza.jsx';
 
 const TIPI_NOTA = [['nota', 'Nota', 'nota'], ['chiamata', 'Chiamata', 'telefono'], ['email', 'Email', 'posta'], ['incontro', 'Incontro', 'clienti']];
 const ICONE_ATT = { nota: 'nota', chiamata: 'telefono', email: 'posta', incontro: 'clienti', promemoria: 'promemoria', sistema: 'info' };
@@ -78,6 +82,9 @@ export default function SchedaCliente({ id }) {
               ...(staff ? [['documenti', 'Documenti', c.documenti.length], ['scadenze', 'Scadenze', c.scadenze.filter((s) => !s.pagato_il).length]] : []),
               ...(ha('trattative') || c.trattative.length ? [['trattative', 'Trattative', c.trattative.length]] : []),
               ...(ha('diretta') || c.followup.length ? [['richiami', 'Richiami', aperti.length]] : []),
+              ...(staff && (c.abbonamenti?.length || c.pagamenti_online?.length) ? [['abbonamento', 'Abbonamento', c.pagamenti_online?.length || null]] : []),
+              ...(staff ? [['ticket', 'Assistenza', c.ticket?.filter((t) => !['risolto', 'chiuso'].includes(t.stato)).length || null]] : []),
+              ...(staff && c.solleciti?.length ? [['solleciti', 'Solleciti', c.solleciti.length]] : []),
               ['referenti', 'Referenti', c.referenti.length],
             ]} />
           </div>
@@ -110,6 +117,35 @@ export default function SchedaCliente({ id }) {
               ))}</ul>
             ))}
             {tab === 'richiami' && <RichiamiCliente c={c} ricarica={ricarica} />}
+            {tab === 'abbonamento' && <AbbonamentoCliente c={c} ricarica={ricarica} />}
+            {tab === 'ticket' && (
+              <>
+                <div className="row mb"><span className="grow small muted">Richieste di assistenza di questo cliente.</span><Btn sm icona="piu" onClick={() => vai(`/assistenza?nuovo=1&cliente=${c.id}`)}>Ticket</Btn></div>
+                {!c.ticket?.length ? <Vuoto icona="cuffie">Nessuna richiesta di assistenza.</Vuoto> : (
+                  <table className="tabella"><thead><tr><th>#</th><th>Richiesta</th><th>Priorità</th><th>Stato</th><th>Aperto</th></tr></thead><tbody>
+                    {c.ticket.map((t) => (
+                      <tr key={t.id} className="cliccabile" onClick={() => vai(`/assistenza/${t.id}`)}>
+                        <td className="mono small">#{t.numero}</td><td><b>{t.oggetto}</b>{t.categoria && <div className="tiny muted">{t.categoria}</div>}</td>
+                        <td><Priorita p={t.priorita} /></td><td><BadgeDa mappa={STATI_TICKET} v={t.stato} /></td><td className="small nowrap">{relativo(t.creato_il)}</td>
+                      </tr>
+                    ))}
+                  </tbody></table>
+                )}
+              </>
+            )}
+            {tab === 'solleciti' && (
+              <table className="tabella"><thead><tr><th>Quando</th><th>Per</th><th>Come</th><th className="num">Importo</th><th>Nota</th></tr></thead><tbody>
+                {c.solleciti.map((x) => (
+                  <tr key={x.id}>
+                    <td className="small nowrap">{dataOra(x.il)}</td>
+                    <td className="small">{x.documento_id ? <a href={`#/documenti/${x.documento_id}`}>Fattura n. {x.numero}{x.sezionale ? `/${x.sezionale}` : ''}</a> : 'Abbonamento'}</td>
+                    <td><BadgeDa mappa={CANALI_SOLL} v={x.canale} />{x.automatico ? <span className="tiny muted"> auto</span> : null}</td>
+                    <td className="num">{euro(x.importo)}</td>
+                    <td className="small">{x.nota || <span className="faint">—</span>}{x.utente_nome && <div className="tiny muted">{x.utente_nome}</div>}</td>
+                  </tr>
+                ))}
+              </tbody></table>
+            )}
             {tab === 'referenti' && (
               <>
                 <div className="row mb"><span className="grow small muted">Persone di riferimento presso il cliente.</span><Btn sm icona="piu" onClick={() => setReferente({})}>Referente</Btn></div>
@@ -194,6 +230,49 @@ function Diario({ c, ricarica }) {
           ))}
         </div>
       )}
+    </>
+  );
+}
+
+function AbbonamentoCliente({ c, ricarica }) {
+  const [sollecito, setSollecito] = useState(null);
+  const pagato = (c.pagamenti_online || []).filter((p) => p.stato === 'paid').reduce((t, p) => t + p.importo, 0);
+  return (
+    <>
+      {(c.abbonamenti || []).map((a) => {
+        const ritardo = ['past_due', 'pending_payment'].includes(a.stato);
+        return (
+          <div key={a.id} className="card card-pad mb">
+            <div className="row">
+              <Icona n="ripeti" /><b className="grow">{PIANI[a.piano] || a.piano}{a.periodo ? ` · ${a.periodo === 'annual' ? 'annuale' : 'mensile'}` : ''}</b>
+              <BadgeDa mappa={STATI_ABB} v={a.stato} />
+              {ritardo && <Btn sm icona="campana" onClick={() => setSollecito({ tipo: 'abbonamento', abbonamento_id: a.id, via_nyxa: !!a.nyxa_id, cliente_nome: c.nome_visualizzato, residuo: a.prossimo_importo || a.prezzo, email: c.email })}>Sollecita</Btn>}
+            </div>
+            <dl className="dati-lista small mt" style={{ marginBottom: 0 }}>
+              <dt>Prezzo</dt><dd>{euro(a.prezzo)}{a.periodo === 'annual' ? ' all\'anno' : ' al mese'}</dd>
+              {a.pagato_fino && <><dt>Pagato fino al</dt><dd>{data(a.pagato_fino)}</dd></>}
+              {a.prossimo_rinnovo && <><dt>Prossimo rinnovo</dt><dd>{data(a.prossimo_rinnovo)}{a.rinnovo_auto ? '' : ' (senza rinnovo automatico)'}</dd></>}
+              {ritardo && a.in_ritardo_dal && <><dt>In ritardo dal</dt><dd style={{ color: 'var(--red)' }}>{data(a.in_ritardo_dal)}{a.prossimo_tentativo ? ` · nuovo addebito ${data(a.prossimo_tentativo)}` : ''}{a.chiusura_il ? ` · chiusura il ${data(a.chiusura_il)}` : ''}</dd></>}
+              {a.iniziato_il && <><dt>Cliente dal</dt><dd>{data(a.iniziato_il)}</dd></>}
+              {a.disdetto_il && <><dt>Disdetto il</dt><dd>{data(a.disdetto_il)}</dd></>}
+              {a.ultimo_sollecito_il && <><dt>Ultimo sollecito</dt><dd>{relativo(a.ultimo_sollecito_il)}</dd></>}
+            </dl>
+          </div>
+        );
+      })}
+      {c.pagamenti_online?.length > 0 && <>
+        <div className="row mb"><b className="grow">Pagamenti online</b><span className="small muted">incassati in tutto {euro(pagato)}</span></div>
+        <table className="tabella"><thead><tr><th>Data</th><th>Per</th><th>Stato</th><th className="num">Importo</th><th>Fattura</th></tr></thead><tbody>
+          {c.pagamenti_online.map((p) => (
+            <tr key={p.id}>
+              <td className="small nowrap">{data(p.pagato_il || p.creato_il)}</td><td className="small">{p.descrizione || p.tipo}</td>
+              <td><BadgeDa mappa={STATI_PAG} v={p.stato} /></td><td className="num">{euro(p.importo)}</td>
+              <td className="small">{p.documento_id ? <a href={`#/documenti/${p.documento_id}`}>apri</a> : <span className="faint">—</span>}</td>
+            </tr>
+          ))}
+        </tbody></table>
+      </>}
+      {sollecito && <FinestraSollecito voce={sollecito} onChiudi={() => setSollecito(null)} onFatto={() => { setSollecito(null); ricarica(); }} />}
     </>
   );
 }

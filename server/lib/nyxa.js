@@ -112,6 +112,21 @@ function incassaDocumento(docId, quando, nota) {
 }
 const docDaFatturaNyxa = (companyId, invoiceId) => db.get("SELECT id FROM documenti WHERE nyxa_ref = ? AND stato = 'emesso'", JSON.stringify({ companyId: String(companyId), invoiceId: String(invoiceId) }));
 
+/**
+ * Appena emessa una fattura arrivata da Nyxa: se il cliente l'aveva già pagata online (pagamento già nel registro),
+ * la fattura nasce incassata, senza aspettare la prossima sincronizzazione.
+ */
+function dopoEmissione(docId) {
+  const d = db.get("SELECT id, nyxa_ref, cliente_id FROM documenti WHERE id = ? AND stato = 'emesso' AND nyxa_ref IS NOT NULL AND nyxa_ref <> ''", docId);
+  if (!d || config().incassa_da_nyxa === false) return false;
+  let ref; try { ref = JSON.parse(d.nyxa_ref); } catch { return false; }
+  if (!ref?.invoiceId) return false;
+  const p = db.get("SELECT * FROM pagamenti_online WHERE nyxa_fattura_id = ? AND stato = 'paid' AND soggetto = 'company' ORDER BY pagato_il DESC LIMIT 1", String(ref.invoiceId));
+  if (!p) return false;
+  db.update('pagamenti_online', p.id, { documento_id: d.id });
+  return incassaDocumento(d.id, p.pagato_il, `pagata online su Nyxa (${p.riferimento || p.fornitore || 'Revolut Pay'})`);
+}
+
 async function sincronizzaPrivati(c, esito, fetchImpl) {
   const elenco = (await chiama('/billing/subscribers', {}, fetchImpl)).subscribers || [];
   esito.privati.letti = elenco.length;
@@ -231,4 +246,4 @@ async function sincronizza(fetchImpl) {
   return esito;
 }
 
-module.exports = { config, salvaConfig, pubblica, prova, sincronizza, chiama, clienteDaAzienda, clienteDaPrivato, incassaDocumento, ID_PRIVATO };
+module.exports = { config, salvaConfig, pubblica, prova, sincronizza, chiama, clienteDaAzienda, clienteDaPrivato, incassaDocumento, dopoEmissione, ID_PRIVATO };

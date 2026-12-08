@@ -18,14 +18,22 @@ import Scadenzario from './pages/Scadenzario.jsx';
 import Rete from './pages/Rete.jsx';
 import Report from './pages/Report.jsx';
 import Impostazioni from './pages/Impostazioni.jsx';
+import Abbonamenti from './pages/Abbonamenti.jsx';
+import Cassa from './pages/Cassa.jsx';
+import Solleciti from './pages/Solleciti.jsx';
+import Assistenza from './pages/Assistenza.jsx';
+import Mailing from './pages/Mailing.jsx';
 
 const NAV = [
   ['Lavoro', [
     ['/', 'Cruscotto', 'cruscotto'], ['/clienti', 'Clienti', 'clienti'], ['/agenda', 'Agenda', 'agenda', null, null, 'diretta'],
     ['/followup', 'Richiami', 'telefono', 'followup', null, 'diretta'], ['/trattative', 'Trattative', 'trattative', null, null, 'trattative'],
+    ['/abbonamenti', 'Abbonamenti', 'ripeti', null, 'ufficio', 'online'], ['/assistenza', 'Assistenza', 'cuffie', 'assistenza', 'ufficio'],
+    ['/mailing', 'Mailing list', 'megafono', null, 'ufficio', 'online'],
   ]],
   ['Fatturazione', [
     ['/documenti', 'Documenti', 'documenti', null, 'ufficio'], ['/ricezione', 'Ricezione e SdI', 'ricevute', 'ricezione', 'ufficio'], ['/scadenzario', 'Scadenzario', 'scadenze', null, 'ufficio'],
+    ['/solleciti', 'Solleciti', 'campana', 'solleciti', 'ufficio'], ['/cassa', 'Cassa', 'cassa', null, 'ufficio'],
   ]],
   ['Analisi', [
     ['/rete', 'Rete vendita', 'rete', null, null, 'diretta'], ['/report', 'Report', 'report'], ['/impostazioni', 'Impostazioni', 'impostazioni', null, 'ufficio'],
@@ -51,6 +59,11 @@ function Pagina({ rotta }) {
     case 'scadenzario': return <Scadenzario />;
     case 'rete': return <Rete />;
     case 'report': return <Report />;
+    case 'abbonamenti': return <Abbonamenti query={rotta.query} />;
+    case 'cassa': return <Cassa />;
+    case 'solleciti': return <Solleciti />;
+    case 'assistenza': return <Assistenza id={b ? Number(b) : null} query={rotta.query} />;
+    case 'mailing': return <Mailing />;
     case 'impostazioni': return <Impostazioni sezione={b} />;
     default: return <div className="vuoto"><b>Pagina non trovata</b><a href="#/">Torna al cruscotto</a></div>;
   }
@@ -133,6 +146,8 @@ export default function App() {
     get('/cruscotto').then((c) => setConteggi({
       followup: c.followup?.filter((f) => f.data_prevista <= new Date().toISOString().slice(0, 10)).length || 0,
       ricezione: (c.ricevute_da_registrare || 0) + (c.notifiche_da_abbinare || 0),
+      assistenza: c.assistenza?.aperti || 0,
+      solleciti: (c.solleciti?.fatture || 0) + (c.solleciti?.abbonamenti || 0),
     })).catch(() => {});
   }, [utente, rotta.percorso]);
 

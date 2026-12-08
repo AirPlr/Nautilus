@@ -98,6 +98,15 @@ function controlla(input) {
 }
 
 /** Nuovo ticket aperto da Nautilus (telefono, email, di persona). */
+/** Oggetto ricavato dal messaggio: la prima frase, tagliata a parola intera. */
+function riassunto(m, max = 80) {
+  const t = String(m || '').replace(/\s+/g, ' ').trim();
+  const frase = t.split(/(?<=[.?!])\s/)[0];
+  if (frase.length <= max) return frase;
+  const taglio = frase.slice(0, max);
+  return `${taglio.slice(0, Math.max(taglio.lastIndexOf(' '), max * 0.6)).replace(/[,;:\s]+$/, '')}…`;
+}
+
 function crea(input, utente = null) {
   controlla(input);
   const oggetto = testo(input.oggetto, 200);
@@ -108,7 +117,7 @@ function crea(input, utente = null) {
   const creato = ora();
   return db.tx(() => {
     const id = db.insert('ticket', {
-      numero: prossimoNumero(), oggetto: oggetto || messaggio.slice(0, 80), stato: input.assegnato_a ? 'aperto' : 'nuovo', priorita, categoria: testo(input.categoria, 60),
+      numero: prossimoNumero(), oggetto: oggetto || riassunto(messaggio), stato: input.assegnato_a ? 'aperto' : 'nuovo', priorita, categoria: testo(input.categoria, 60),
       canale: ['telefono', 'email', 'di_persona', 'manuale'].includes(input.canale) ? input.canale : 'manuale',
       cliente_id: cliente?.id || null, nome: testo(input.nome, 120) || (cliente ? [cliente.nome, cliente.cognome].join(' ').trim() || cliente.ragione_sociale : ''),
       email: testo(input.email, 200) || cliente?.email || '', azienda: testo(input.azienda, 200) || (cliente && cliente.tipo !== 'privato' ? cliente.ragione_sociale : ''),
@@ -116,7 +125,7 @@ function crea(input, utente = null) {
       scade_il: scadenza(creato, priorita), creato_il: creato, aggiornato_il: creato,
     });
     if (messaggio) db.insert('ticket_messaggi', { ticket_id: id, tipo: 'cliente', testo: messaggio, autore: 'Richiesta', utente_id: utente?.id || null, il: creato });
-    if (cliente) db.insert('attivita', { cliente_id: cliente.id, tipo: 'sistema', testo: `Aperto il ticket #${db.get('SELECT numero FROM ticket WHERE id = ?', id).numero}: ${oggetto || messaggio.slice(0, 80)}`, utente_id: utente?.id || null });
+    if (cliente) db.insert('attivita', { cliente_id: cliente.id, tipo: 'sistema', testo: `Aperto il ticket #${db.get('SELECT numero FROM ticket WHERE id = ?', id).numero}: ${oggetto || riassunto(messaggio)}`, utente_id: utente?.id || null });
     return carica(id);
   });
 }
@@ -244,7 +253,7 @@ async function daNyxa(fetchImpl) {
         const [categoria, priorita] = CATEGORIA_NYXA(m);
         const creato = m.createdAt || inizio;
         const id = db.insert('ticket', {
-          numero: prossimoNumero(), oggetto: testo(m.subject, 200) || testo(m.message, 80).replace(/\s+/g, ' '), priorita, categoria,
+          numero: prossimoNumero(), oggetto: testo(m.subject, 200) || riassunto(m.message), priorita, categoria,
           stato: m.status === 'replied' ? 'in_attesa' : 'nuovo', canale: `Nyxa · ${CANALE_NYXA[m.source] || m.source || 'sito'}`,
           cliente_id: trovaCliente({ email: m.email, azienda: m.company }), nome: testo(m.name, 120), email: testo(m.email, 200), azienda: testo(m.company, 200),
           nyxa_id: String(m.id), nyxa_stato: m.status || 'new', scade_il: scadenza(creato, priorita),

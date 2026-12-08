@@ -216,7 +216,10 @@ r.post('/documenti/easyfatt', ufficio, (req, res) => {
 r.get('/documenti/:id', ufficio, (req, res) => { const d = documenti.carica(id(req)); if (!d) throw errore(404, 'Documento non trovato'); res.json(d); });
 r.put('/documenti/:id', ufficio, (req, res) => res.json(documenti.modifica(id(req), req.body || {})));
 r.delete('/documenti/:id', ufficio, (req, res) => { documenti.elimina(id(req)); res.json({ ok: true }); });
-r.post('/documenti/:id/emetti', ufficio, (req, res) => res.json(documenti.emetti(id(req))));
+r.post('/documenti/:id/emetti', ufficio, (req, res) => {
+  const d = documenti.emetti(id(req));
+  res.json(nyxa.dopoEmissione(d.id) ? documenti.carica(d.id) : d);
+});
 r.post('/documenti/:id/converti', ufficio, (req, res) => res.status(201).json(documenti.converti(id(req), req.body?.verso, req.utente.id)));
 r.post('/documenti/:id/duplica', ufficio, (req, res) => {
   const d = documenti.carica(id(req));
@@ -347,6 +350,15 @@ r.put('/impostazioni/:sezione', ufficio, (req, res) => {
     if (!canali.length) throw errore(400, 'Scegli almeno un modo in cui vendete');
     req.body = { canali };
   }
+  if (s === 'solleciti' && req.body) {
+    const g = [...new Set((Array.isArray(req.body.giorni) ? req.body.giorni : []).map(Number).filter((n) => Number.isInteger(n) && n > 0 && n <= 365))].sort((x, y) => x - y);
+    if (req.body.giorni !== undefined && !g.length) throw errore(400, 'Indica almeno un giorno di ritardo per i solleciti automatici');
+    if (req.body.giorni !== undefined) req.body.giorni = g;
+  }
+  if (s === 'assistenza' && req.body?.sla_ore) {
+    for (const k of ['urgente', 'alta', 'normale', 'bassa']) { const n = Number(req.body.sla_ore[k]); if (!(n > 0 && n <= 24 * 30)) throw errore(400, `Tempo di risposta per la priorità ${k} non valido`); req.body.sla_ore[k] = n; }
+    if (req.body.categorie) req.body.categorie = [...new Set(req.body.categorie.map((c) => String(c).trim().slice(0, 60)).filter(Boolean))];
+  }
   if (s === 'easyfatt') for (const k of ['cartella_scambio', 'cartella_ricevute']) if (req.body?.[k] && !path.isAbsolute(req.body[k])) throw errore(400, 'Indica il percorso completo della cartella (es. C:\\Easyfatt\\Scambio)');
   const val = { ...db.getSetting(s, DEFAULT_SETTINGS[s]), ...(req.body || {}) };
   db.setSetting(s, val);
@@ -458,6 +470,7 @@ r.post('/mailing/campagne/:cid/invia', admin, async (req, res) => {
 });
 
 // Utenti
+r.get('/operatori', ufficio, (req, res) => res.json(db.all("SELECT id, nome, username, ruolo, attivo FROM utenti WHERE ruolo <> 'consulente' ORDER BY nome, username")));
 r.get('/utenti', admin, (req, res) => res.json(db.all('SELECT * FROM utenti ORDER BY username').map(auth.pubblico)));
 r.post('/utenti', admin, (req, res) => res.status(201).json(auth.creaUtente({ ...req.body, deve_cambiare_password: true })));
 r.put('/utenti/:id', admin, (req, res) => {

@@ -11,7 +11,11 @@ Cosa fa:
   - *invio*: genera l'XML FatturaPA 1.2.2 (validato) e passa i documenti a Easyfatt, che li firma e li manda allo SdI;
   - *ricezione*: importa fatture passive (XML e P7M) e ricevute SdI, abbinandole ai documenti emessi.
 - **Scadenzario** di entrate e uscite, **report** di fatturato e vendite con esportazioni CSV.
-- In base a come vende l'azienda: **agenda** e appuntamenti, **richiami** post-vendita, **rete vendita** con provvigioni, **trattative** in kanban.
+- **Cassa**: saldo in banca e previsione settimana per settimana di entrate (fatture e rinnovi degli abbonamenti) e uscite.
+- **Solleciti** di pagamento per aziende e privati: via Nyxa, per email con la fattura in PDF o registrando la telefonata; automatici ai giorni di ritardo scelti.
+- **Assistenza**: ticket con priorità, categorie, assegnazione, tempi di prima risposta (SLA), conversazione e note interne.
+- In base a come vende l'azienda: **agenda** e appuntamenti, **richiami** post-vendita, **rete vendita** con provvigioni, **trattative** in kanban;
+  per la vendita online, **abbonamenti** dei privati, **pagamenti online** e **mailing list** (tramite Nyxa).
 
 ## Requisiti
 
@@ -79,16 +83,40 @@ Configurazione e procedure sono in [docs/easyfatt.md](docs/easyfatt.md).
 
 ## Connettore Nyxa
 
-Porta in Nautilus le aziende clienti e le fatture create su Nyxa.
+Nautilus fa da gestionale per tutto quello che succede dietro Nyxa: aziende e fatture, abbonati privati,
+pagamenti online, solleciti, assistenza e mailing list.
 
 1. In NYXA Admin create un **token di accesso di lunga durata** (`nyxa_lla_…`) con i permessi:
    - `companies.view`: legge le aziende, che diventano clienti;
-   - `billing.view`: legge le fatture, che arrivano in Nautilus come bozze da controllare ed emettere;
-   - `billing.manage`: serve solo se attivate «segna pagate su Nyxa gli incassi registrati in Nautilus».
-2. *Impostazioni → Nyxa*: indirizzo, token (salvato cifrato), opzioni, poi **Prova** e **Sincronizza**.
+   - `billing.view`: legge fatture (in Nautilus diventano bozze da controllare ed emettere), abbonati privati e registro dei pagamenti;
+   - `billing.manage`: per i solleciti via Nyxa e per segnare pagate su Nyxa le fatture incassate in Nautilus;
+   - `support.manage`: per l'assistenza (legge le richieste, risponde da Nautilus);
+   - `campaigns.manage`: per la mailing list.
+2. *Impostazioni → Nyxa*: indirizzo, token (salvato cifrato), cosa sincronizzare, poi **Prova** e **Sincronizza**.
 
-Gli indirizzi di fatturazione di Nyxa sono testo libero: Nautilus li scompone in via, CAP, comune e provincia.
-Quando non ci riesce, la fattura segnala di completare la scheda del cliente prima di emetterla.
+Cosa arriva da Nyxa:
+
+- **Aziende e fatture**. Gli indirizzi di fatturazione di Nyxa sono testo libero: Nautilus li scompone in via, CAP, comune e provincia;
+  quando non ci riesce, la fattura segnala di completare la scheda del cliente prima di emetterla.
+  Una fattura già pagata online su Nyxa risulta incassata appena emessa.
+- **Abbonati privati**: solo chi paga o deve pagare (non gli account gratuiti). Diventano clienti privati con il loro abbonamento:
+  piano, prezzo, rinnovo, ritardi e tentativi di addebito. La pagina *Abbonamenti* mostra ricavo ricorrente (MRR), sospesi, nuovi e disdetti.
+- **Pagamenti online** (Revolut Pay): registro con esportazione CSV dei corrispettivi (IVA scorporata).
+  Per un privato che chiede la fattura, *Fai la fattura* la prepara dal pagamento.
+  Come trattare gli incassi dei privati (corrispettivi o fattura) va verificato con il commercialista.
+- **Assistenza**: le richieste del modulo contatti, del portale e della Suite diventano ticket. Le risposte partono da Nyxa,
+  con il suo mittente, e restano anche nel pannello di Nyxa. I ticket aperti a mano (telefono, email) rispondono dalla posta di Nautilus;
+  le risposte del cliente per email non rientrano da sole nel ticket: si incollano con «Messaggio del cliente».
+
+**Solleciti**. Per i privati Nyxa ritenta l'addebito da sola e avvisa il cliente a ogni tentativo; per le aziende manda i promemoria di rinnovo.
+Da Nautilus si aggiunge un sollecito quando serve (Nyxa ne accetta al massimo uno ogni 3 giorni per fattura o abbonato),
+oppure si accendono i solleciti automatici delle fatture in *Impostazioni → Solleciti di pagamento*.
+
+**Mailing list**: iscritti, consensi e disiscrizioni restano su Nyxa. Da Nautilus si scrivono le mail, si manda una prova e
+(solo l'amministratore) si invia a tutti gli iscritti.
+
+Le funzioni di Nautilus che parlano con Nyxa richiedono la versione di Nyxa con le API del gestionale
+(`/billing/ledger`, `/billing/subscribers`, solleciti).
 
 ## Dal vecchio SimpCRM
 

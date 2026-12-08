@@ -1,4 +1,5 @@
-// Impostazioni: azienda, modello di vendita, documenti, IVA e pagamenti, listino, Easyfatt, Nyxa, email, richiami, utenti, backup.
+// Impostazioni: azienda, modello di vendita, documenti, IVA e pagamenti, listino, Easyfatt, Nyxa, email, richiami,
+// solleciti, assistenza, utenti, backup.
 import React, { useEffect, useState } from 'react';
 import Icona from '../icone.jsx';
 import { Avviso, Badge, Btn, Campo, Caricamento, Card, Input, Area, Modale, Scelta, Spunta, Testata, Vuoto, useApp, useAzione, useConferma, useDati, vai } from '../ui.jsx';
@@ -9,14 +10,15 @@ import { SceltaCanali } from './Accesso.jsx';
 const SEZIONI = [
   ['azienda', 'Azienda', 'impostazioni'], ['vendite', 'Modello di vendita', 'stella'], ['documenti', 'Documenti e numerazione', 'documenti'],
   ['iva', 'IVA e pagamenti', 'euro'], ['articoli', 'Listino', 'nota'], ['easyfatt', 'Danea Easyfatt', 'cartella'], ['nyxa', 'Connettore Nyxa', 'collega'],
-  ['email', 'Posta in uscita', 'posta', 'admin'], ['appuntamenti', 'Appuntamenti e richiami', 'agenda', null, 'diretta'],
+  ['email', 'Posta in uscita', 'posta', 'admin'], ['solleciti', 'Solleciti di pagamento', 'campana'], ['assistenza', 'Assistenza', 'cuffie'],
+  ['appuntamenti', 'Appuntamenti e richiami', 'agenda', null, 'diretta'],
   ['utenti', 'Utenti', 'clienti', 'admin'], ['manutenzione', 'Backup e importazioni', 'scudo', 'admin'], ['registro', 'Registro attività', 'info'],
 ];
 
 export default function Impostazioni({ sezione = 'azienda' }) {
   const { admin, ha } = useApp();
   const voci = SEZIONI.filter(([, , , ruolo, canale]) => (!ruolo || admin) && (!canale || ha(canale)));
-  const Corpo = { azienda: Azienda, vendite: Vendite, documenti: Documenti, iva: Iva, articoli: Articoli, easyfatt: Easyfatt, nyxa: Nyxa, email: Email, appuntamenti: Appuntamenti, utenti: Utenti, manutenzione: Manutenzione, registro: Registro }[sezione] || Azienda;
+  const Corpo = { azienda: Azienda, vendite: Vendite, documenti: Documenti, iva: Iva, articoli: Articoli, easyfatt: Easyfatt, nyxa: Nyxa, email: Email, solleciti: Solleciti, assistenza: AssistenzaImp, appuntamenti: Appuntamenti, utenti: Utenti, manutenzione: Manutenzione, registro: Registro }[sezione] || Azienda;
   return (
     <>
       <Testata titolo="Impostazioni" />
@@ -298,26 +300,34 @@ function Nyxa() {
     <>
       {!ha('online') && <Avviso>Il connettore serve soprattutto per la vendita online: attiva «Vendita online» in <a href="#/impostazioni/vendite">Modello di vendita</a> per vedere i clienti della piattaforma nel cruscotto.</Avviso>}
       <Card titolo="Connettore Nyxa" icona="collega" azioni={<Badge c={v.attivo ? 'verde' : 'grigio'}>{v.attivo ? 'Attivo' : 'Spento'}</Badge>}>
-        <p className="muted small" style={{ marginTop: 0 }}>Porta in Nautilus le aziende clienti e le fatture della piattaforma Nyxa, così le fatturi elettronicamente da qui. Le fatture arrivano in bozza, con la data di oggi: controllale ed emettile.</p>
+        <p className="muted small" style={{ marginTop: 0 }}>Porta in Nautilus tutto quello che succede su Nyxa: le aziende e le loro fatture (in bozza, da emettere elettronicamente da qui), gli abbonati privati, i pagamenti online, le richieste di assistenza. Da Nautilus mandi i solleciti di pagamento e le mail alla mailing list.</p>
         <div className="form-grid">
           <div className="c12"><Spunta label="Connettore attivo" checked={v.attivo} onChange={(x) => set('attivo', x)} disabled={!admin} /></div>
           <Campo label="Indirizzo di Nyxa" className="c6"><Input value={v.url || ''} onChange={(e) => set('url', e.target.value)} placeholder="https://admin.nyxa.it" disabled={!admin} /></Campo>
-          <Campo label="Token di accesso" className="c6" hint={v.token_impostato ? 'Già salvato (cifrato). Scrivine uno nuovo solo per sostituirlo.' : 'Crealo in Nyxa Admin → Profilo → Token di accesso. Permessi: companies.view, billing.view (e billing.manage per segnare le pagate).'}>
+          <Campo label="Token di accesso" className="c6" hint={v.token_impostato ? 'Già salvato (cifrato). Scrivine uno nuovo solo per sostituirlo.' : 'Crealo in Nyxa Admin → Profilo → Token di accesso, con i permessi elencati qui sotto.'}>
             <Input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder={v.token_impostato ? '•••••••••••• salvato' : 'nyxa_lla_…'} autoComplete="off" disabled={!admin} />
           </Campo>
           <div className="sezione-form">Cosa sincronizzare</div>
           <div className="c12 col">
             <Spunta label="Importa le aziende come clienti (completa solo i campi vuoti di quelli già presenti)" checked={v.importa_aziende !== false} onChange={(x) => set('importa_aziende', x)} disabled={!admin} />
             <Spunta label="Importa le fatture come bozze da emettere" checked={v.importa_fatture !== false} onChange={(x) => set('importa_fatture', x)} disabled={!admin} />
+            <Spunta label="Importa gli abbonati privati (chi paga o deve pagare; gli account gratuiti no)" checked={v.importa_privati !== false} onChange={(x) => set('importa_privati', x)} disabled={!admin} />
+            <Spunta label="Importa i pagamenti online (Revolut Pay) nel registro" checked={v.importa_pagamenti !== false} onChange={(x) => set('importa_pagamenti', x)} disabled={!admin} />
+            <Spunta label="Quando una fattura è pagata online su Nyxa, segnala incassata anche qui" checked={v.incassa_da_nyxa !== false} onChange={(x) => set('incassa_da_nyxa', x)} disabled={!admin} />
             <Spunta label="Quando una fattura è incassata in Nautilus, segnala pagata anche in Nyxa" checked={!!v.segna_pagate} onChange={(x) => set('segna_pagate', x)} disabled={!admin} />
+            <Spunta label="Importa le richieste di assistenza come ticket" checked={v.importa_ticket !== false} onChange={(x) => set('importa_ticket', x)} disabled={!admin} />
             <Spunta label="Gli importi di Nyxa sono IVA inclusa (Nautilus scorpora l'IVA)" checked={!!v.importi_iva_inclusa} onChange={(x) => set('importi_iva_inclusa', x)} disabled={!admin} />
           </div>
           <Campo label="Aliquota IVA delle fatture importate %" className="c4"><Input type="number" value={v.aliquota_perc ?? 22} onChange={(e) => set('aliquota_perc', Number(e.target.value))} disabled={!admin} /></Campo>
           <Campo label="Sincronizzazione automatica" className="c4"><Scelta opzioni={[[0, 'Solo a mano'], [15, 'Ogni 15 minuti'], [60, 'Ogni ora'], [360, 'Ogni 6 ore']]} value={v.sync_automatico_minuti || 0} onChange={(e) => set('sync_automatico_minuti', Number(e.target.value))} disabled={!admin} /></Campo>
           <div className="c4" style={{ alignSelf: 'end' }}><span className="small muted">Ultima: {v.ultimo_sync ? dataOra(v.ultimo_sync) : 'mai'}</span></div>
         </div>
+        <div className="mt small muted">
+          Permessi del token: <code>companies.view</code> e <code>billing.view</code> per leggere aziende, fatture, abbonati e pagamenti ·
+          {' '}<code>billing.manage</code> per i solleciti e per segnare le pagate · <code>support.manage</code> per l'assistenza · <code>campaigns.manage</code> per la mailing list.
+        </div>
         {prova && <div className="mt">{prova.ok ? <Avviso tipo="verde">Collegato come <b>{prova.profilo}</b>.{prova.permessi?.length ? ` Permessi: ${prova.permessi.join(', ')}.` : ''}</Avviso> : <Avviso tipo="rosso">{prova.errore}</Avviso>}</div>}
-        {esito && <div className="mt"><Avviso tipo={esito.errori?.length ? 'ambra' : 'verde'}>Aziende lette {esito.aziende.lette}: {esito.aziende.nuove} nuove, {esito.aziende.aggiornate} aggiornate · fatture lette {esito.fatture.lette}, importate {esito.fatture.importate}{esito.pagate ? ` · ${esito.pagate} segnate pagate in Nyxa` : ''}{esito.errori?.length > 0 && <div className="small">{esito.errori.join(' · ')}</div>}</Avviso></div>}
+        {esito && <div className="mt"><Avviso tipo={esito.errori?.length ? 'ambra' : 'verde'}>Aziende lette {esito.aziende.lette}: {esito.aziende.nuove} nuove, {esito.aziende.aggiornate} aggiornate · fatture lette {esito.fatture.lette}, importate {esito.fatture.importate}{esito.privati ? ` · privati ${esito.privati.nuovi} nuovi, ${esito.privati.aggiornati} aggiornati` : ''}{esito.pagamenti ? ` · pagamenti nuovi ${esito.pagamenti.nuovi}` : ''}{esito.incassate ? ` · ${esito.incassate} fatture incassate` : ''}{esito.ticket ? ` · ticket nuovi ${esito.ticket.nuovi}` : ''}{esito.pagate ? ` · ${esito.pagate} segnate pagate in Nyxa` : ''}{esito.errori?.length > 0 && <div className="small">{esito.errori.join(' · ')}</div>}</Avviso></div>}
       </Card>
       <div className="row">
         <div className="grow" />
@@ -358,6 +368,63 @@ function Email() {
         <Btn icona="invia" disabled={!prova} onClick={() => esegui(() => post('/impostazioni/email/prova', { a: prova }), 'Email di prova inviata')}>Manda una prova</Btn>
         <div className="grow" /><Btn v="primario" icona="ok" onClick={salva} disabled={occupato}>Salva</Btn>
       </div>
+    </>
+  );
+}
+
+function Solleciti() {
+  const { v, setV, salva, occupato } = useSezione('solleciti');
+  const [giorni, setGiorni] = useState('');
+  useEffect(() => { if (v) setGiorni((v.giorni || []).join(', ')); }, [v?.giorni]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!v) return <Caricamento />;
+  const salvaTutto = () => salva({ ...v, giorni: giorni.split(/[^0-9]+/).filter(Boolean).map(Number) });
+  return (
+    <>
+      <Card titolo="Solleciti automatici" icona="campana">
+        <p className="muted small" style={{ marginTop: 0 }}>Ogni mattina Nautilus guarda le fatture scadute e non incassate e, ai giorni di ritardo indicati, manda un sollecito: una sola volta per soglia. Le fatture di Nyxa sono sollecitate da Nyxa (con il link al portale), le altre per email con il PDF allegato. I privati in ritardo li sollecita già Nyxa da sola: da qui puoi mandare un promemoria in più dalla pagina Solleciti.</p>
+        <div className="form-grid">
+          <div className="c12"><Spunta label="Manda i solleciti automatici" checked={!!v.automatici} onChange={(x) => setV({ ...v, automatici: x })} /></div>
+          <Campo label="Ai giorni di ritardo" className="c6" hint="Es. 7, 15, 30: un sollecito a ciascuna soglia"><Input value={giorni} onChange={(e) => setGiorni(e.target.value)} /></Campo>
+          <div className="c6" style={{ alignSelf: 'end', paddingBottom: 8 }}><Spunta label="Per le fatture fuori da Nyxa, manda l'email" checked={v.via_email !== false} onChange={(x) => setV({ ...v, via_email: x })} /></div>
+          <Campo label="Testo dell'email" className="c12" hint="Vuoto = testo standard, cortese. Segnaposto: {cliente} {fattura} {importo} {scadenza}. La firma è quella della posta in uscita.">
+            <Area rows={6} value={v.testo || ''} onChange={(e) => setV({ ...v, testo: e.target.value })} placeholder={'Gentile {cliente},\nci risulta ancora da saldare la {fattura} di {importo}, scaduta il {scadenza}.\nSe ha già pagato, ignori questo messaggio.'} />
+          </Campo>
+        </div>
+      </Card>
+      <Salva onClick={salvaTutto} occupato={occupato} />
+    </>
+  );
+}
+
+function AssistenzaImp() {
+  const { v, setV, salva, occupato } = useSezione('assistenza');
+  const [nuova, setNuova] = useState('');
+  if (!v) return <Caricamento />;
+  const sla = { urgente: 4, alta: 8, normale: 24, bassa: 72, ...(v.sla_ore || {}) };
+  const categorie = v.categorie || [];
+  return (
+    <>
+      <Card titolo="Tempi di prima risposta" icona="cuffie">
+        <p className="muted small" style={{ marginTop: 0 }}>Entro quante ore va data la prima risposta, per priorità. Oltre, il ticket finisce tra quelli «in ritardo». Vale per i ticket nuovi.</p>
+        <div className="form-grid">
+          {[['urgente', 'Urgente'], ['alta', 'Alta'], ['normale', 'Normale'], ['bassa', 'Bassa']].map(([k, t]) => (
+            <Campo key={k} label={`${t} (ore)`} className="c3"><Input type="number" min="1" value={sla[k]} onChange={(e) => setV({ ...v, sla_ore: { ...sla, [k]: Number(e.target.value) } })} /></Campo>
+          ))}
+        </div>
+      </Card>
+      <Card titolo="Categorie" icona="nota">
+        <div className="row-wrap">
+          {categorie.map((c) => <span key={c} className="chip">{c}<button className="btn ghost sm icona" style={{ height: 20, width: 20 }} onClick={() => setV({ ...v, categorie: categorie.filter((x) => x !== c) })} aria-label={`Togli ${c}`}><Icona n="chiudi" s={12} /></button></span>)}
+          <form className="row" onSubmit={(e) => { e.preventDefault(); if (nuova.trim()) { setV({ ...v, categorie: [...categorie, nuova.trim()] }); setNuova(''); } }}>
+            <Input value={nuova} onChange={(e) => setNuova(e.target.value)} placeholder="Nuova categoria" style={{ width: 180, height: 30 }} /><button className="btn sm">Aggiungi</button>
+          </form>
+        </div>
+      </Card>
+      <Card titolo="Firma delle risposte" icona="posta">
+        <Area rows={3} value={v.firma || ''} onChange={(e) => setV({ ...v, firma: e.target.value })} placeholder="Il team di assistenza" />
+        <p className="small muted">Aggiunta in fondo a ogni risposta al cliente, anche a quelle che partono da Nyxa.</p>
+      </Card>
+      <Salva onClick={() => salva({ ...v, sla_ore: sla })} occupato={occupato} />
     </>
   );
 }
