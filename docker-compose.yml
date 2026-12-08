@@ -1,0 +1,15 @@
+# Nautilus sul NAS. Adattate i percorsi a sinistra dei «:» alle vostre cartelle condivise.
+services:
+  nautilus:
+    build: .
+    image: nautilus:latest
+    container_name: nautilus
+    restart: unless-stopped
+    ports:
+      - "4780:4780"            # http://IP-DEL-NAS:4780 dai PC dell'ufficio
+    environment:
+      TZ: Europe/Rome
+    volumes:
+      - ./dati:/dati                                   # database, chiave dei segreti, backup
+      - /volume1/Danea/Nautilus:/easyfatt/scambio      # cartella di scambio vista anche da Easyfatt
+      - /volume1/Danea/FattureElettroniche:/easyfatt/ricevute:ro   # fatture e ricevute SdI scaricate da Easyfatt

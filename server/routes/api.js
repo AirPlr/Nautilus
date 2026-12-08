@@ -1,0 +1,514 @@
+// API di Nautilus (/api/*). Tutte le risposte sono JSON; gli errori hanno { errore, campi?, doppioni? }.
+const express = require('express');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const db = require('../db');
+const auth = require('../lib/auth');
+const clienti = require('../lib/clienti');
+const documenti = require('../lib/documenti');
+const appuntamenti = require('../lib/appuntamenti');
+const anagrafiche = require('../lib/anagrafiche');
+const ricezione = require('../lib/ricezione');
+const report = require('../lib/report');
+const nyxa = require('../lib/nyxa');
+const email = require('../lib/email');
+const pdf = require('../lib/pdf');
+const easyfatt = require('../lib/easyfatt');
+const assistenza = require('../lib/assistenza');
+const solleciti = require('../lib/solleciti');
+const cassa = require('../lib/cassa');
+const piattaforma = require('../lib/piattaforma');
+const { DEFAULT_SETTINGS, CANALI, canaliVendita } = require('../seed');
+
+const r = express.Router();
+const errore = (status, msg) => Object.assign(new Error(msg), { status });
+const id = (req) => Number(req.params.id);
+const tutti = auth.richiedi();
+const ufficio = auth.richiedi('admin', 'ufficio');
+const admin = auth.richiedi('admin');
+const VERSIONE = require('../../package.json').version;
+
+// ── Accesso ─────────────────────────────────────────────────────────────────────
+const impostaCookie = (res, token) => res.cookie(auth.COOKIE, token, { httpOnly: true, sameSite: 'strict', maxAge: auth.DURATA_ORE * 3600e3, path: '/' });
+
+r.get('/stato', (req, res) => {
+  const u = auth.daToken(auth.leggiCookie(req));
+  res.json({ versione: VERSIONE, primo_avvio: auth.servePrimoUtente(), utente: u, azienda: db.getSetting('azienda', {}).ragione_sociale || '', canali: canaliVendita(db.getSetting) });
+});
+
+r.post('/setup', (req, res) => {
+  if (!auth.servePrimoUtente()) throw errore(409, 'Nautilus è già configurato');
+  const { username, password, nome, azienda } = req.body || {};
+  const canali = (Array.isArray(req.body?.canali) ? req.body.canali : []).filter((c) => CANALI.includes(c));
+  if (!canali.length) throw errore(400, 'Scegli almeno un modo in cui vendete');
+  const u = auth.creaUtente({ username, password, nome, ruolo: 'admin' });
+  db.setSetting('vendite', { canali });
+  if (azienda) db.setSetting('azienda', { ...db.getSetting('azienda', {}), ragione_sociale: String(azienda).trim() });
+  const s = auth.login(username, password);
+  impostaCookie(res, s.token);
+  res.json({ utente: u });
+});
+
+r.post('/login', (req, res) => {
+  const s = auth.login(req.body?.username, req.body?.password);
+  impostaCookie(res, s.token);
+  res.json({ utente: s.utente });
+});
+r.post('/logout', (req, res) => { auth.logout(auth.leggiCookie(req)); res.clearCookie(auth.COOKIE, { path: '/' }); res.json({ ok: true }); });
+r.get('/me', tutti, (req, res) => res.json(req.utente));
+r.post('/me/password', tutti, (req, res) => { auth.cambiaPassword(req.utente.id, req.body?.attuale, req.body?.nuova); res.json({ ok: true }); });
+
+// ── Cruscotto e ricerca globale ─────────────────────────────────────────────────
+r.get('/cruscotto', tutti, (req, res) => res.json(report.cruscotto(req.utente)));
+r.get('/cerca', tutti, (req, res) => {
+  const q = String(req.query.q || '').trim();
+  if (q.length < 2) return res.json({ clienti: [], documenti: [] });
+  const cli = clienti.elenco({ q, limite: 8 }, req.utente).clienti.map((c) => ({ id: c.id, nome: c.nome_visualizzato, sotto: [c.codice, c.comune, c.partita_iva || c.codice_fiscale].filter(Boolean).join(' · '), stato: c.stato }));
+  const docs = req.utente.ruolo === 'consulente' ? [] : db.all(`SELECT id, tipo, numero, sezionale, data, totale, json_extract(cliente, '$.ragione_sociale') AS cliente FROM documenti
+    WHERE (CAST(numero AS TEXT) = @q OR json_extract(cliente, '$.ragione_sociale') LIKE @l) ORDER BY data DESC LIMIT 6`, [{ q, l: `%${q}%` }]);
+  res.json({ clienti: cli, documenti: docs });
+});
+
+// ── Clienti ────────────────────────────────────────────────────────────────────
+r.get('/clienti', tutti, (req, res) => res.json(clienti.elenco(req.query, req.utente)));
+r.get('/clienti/tag', tutti, (req, res) => res.json(clienti.tags()));
+r.post('/clienti/doppioni', tutti, (req, res) => res.json(clienti.possibiliDoppioni(req.body || {})));
+r.post('/clienti', tutti, (req, res) => res.status(201).json(clienti.crea(req.body || {}, req.utente)));
+r.get('/clienti/export.csv', ufficio, (req, res) => {
+  const { clienti: elenco } = clienti.elenco({ ...req.query, limite: 100000 }, req.utente);
+  res.type('text/csv').attachment('clienti.csv').send(easyfatt.esportaAnagraficheCsv(elenco));
+});
+r.get('/clienti/:id', tutti, (req, res) => {
+  const c = clienti.scheda(id(req), req.utente);
+  if (!c) throw errore(404, 'Cliente non trovato');
+  if (req.utente.ruolo === 'consulente') { c.documenti = []; c.scadenze = []; delete c.statistiche.fatturato; delete c.statistiche.da_incassare; }
+  else {
+    c.abbonamenti = db.all('SELECT * FROM abbonamenti WHERE cliente_id = ? ORDER BY aggiornato_il DESC', c.id);
+    c.pagamenti_online = db.all('SELECT * FROM pagamenti_online WHERE cliente_id = ? ORDER BY COALESCE(pagato_il, creato_il) DESC LIMIT 50', c.id);
+    c.solleciti = solleciti.storico({ cliente_id: c.id, limite: 50 });
+  }
+  c.ticket = db.all("SELECT id, numero, oggetto, stato, priorita, categoria, creato_il, prima_risposta_il, scade_il FROM ticket WHERE cliente_id = ? ORDER BY stato IN ('risolto','chiuso'), creato_il DESC LIMIT 50", c.id);
+  res.json(c);
+});
+r.put('/clienti/:id', tutti, (req, res) => res.json(clienti.modifica(id(req), req.body || {}, req.utente)));
+r.delete('/clienti/:id', ufficio, (req, res) => { clienti.elimina(id(req)); res.json({ ok: true }); });
+r.post('/clienti/:id/unisci', ufficio, (req, res) => res.json(clienti.unisci(id(req), Number(req.body?.da_id), req.utente)));
+r.post('/clienti/:id/attivita', tutti, (req, res) => { clienti.scheda(id(req), req.utente); res.status(201).json(clienti.aggiungiAttivita(id(req), req.body || {}, req.utente)); });
+r.post('/clienti/:id/referenti', tutti, (req, res) => res.status(201).json(anagrafiche.crea('referenti', { ...req.body, cliente_id: id(req) })));
+r.put('/referenti/:id', tutti, (req, res) => res.json(anagrafiche.modifica('referenti', id(req), req.body || {})));
+r.delete('/referenti/:id', tutti, (req, res) => { anagrafiche.elimina('referenti', id(req)); res.json({ ok: true }); });
+
+// Attività e promemoria
+r.get('/promemoria', tutti, (req, res) => res.json(db.all(`SELECT a.*, CASE WHEN c.tipo = 'privato' AND (c.nome <> '' OR c.cognome <> '') THEN trim(c.cognome || ' ' || c.nome) ELSE c.ragione_sociale END AS cliente_nome
+  FROM attivita a LEFT JOIN clienti c ON c.id = a.cliente_id WHERE a.tipo = 'promemoria' AND (@tutti = 1 OR a.fatto = 0) AND (a.utente_id = @u OR @staff = 1)
+  ORDER BY a.fatto, a.scadenza IS NULL, a.scadenza LIMIT 500`, [{ tutti: req.query.tutti ? 1 : 0, u: req.utente.id, staff: req.utente.ruolo === 'consulente' ? 0 : 1 }])));
+r.post('/promemoria', tutti, (req, res) => res.status(201).json(clienti.aggiungiAttivita(req.body?.cliente_id || null, { ...req.body, tipo: 'promemoria' }, req.utente)));
+r.put('/attivita/:id', tutti, (req, res) => {
+  const a = db.get('SELECT * FROM attivita WHERE id = ?', id(req));
+  if (!a) throw errore(404, 'Attività non trovata');
+  if (a.tipo === 'sistema') throw errore(400, 'Le voci automatiche non si modificano');
+  db.update('attivita', a.id, { testo: req.body?.testo, scadenza: req.body?.scadenza, fatto: req.body?.fatto === undefined ? undefined : req.body.fatto ? 1 : 0, colore: req.body?.colore });
+  res.json(db.get('SELECT * FROM attivita WHERE id = ?', a.id));
+});
+r.delete('/attivita/:id', tutti, (req, res) => { db.run("DELETE FROM attivita WHERE id = ? AND tipo <> 'sistema'", id(req)); res.json({ ok: true }); });
+
+// ── Appuntamenti, richiami, follow-up ──────────────────────────────────────────
+r.get('/appuntamenti', tutti, (req, res) => res.json(appuntamenti.elenco(req.query, req.utente)));
+r.post('/appuntamenti', tutti, (req, res) => res.status(201).json(appuntamenti.crea(req.body || {}, req.utente)));
+r.get('/appuntamenti/:id', tutti, (req, res) => { const a = appuntamenti.carica(id(req), req.utente); if (!a) throw errore(404, 'Appuntamento non trovato'); res.json(a); });
+r.put('/appuntamenti/:id', tutti, (req, res) => res.json(appuntamenti.modifica(id(req), req.body || {}, req.utente)));
+r.delete('/appuntamenti/:id', tutti, (req, res) => { appuntamenti.elimina(id(req), req.utente); res.json({ ok: true }); });
+
+r.get('/followup', tutti, (req, res) => {
+  const p = { stato: req.query.stato || 'da_fare', fino: req.query.fino || '9999-12-31', c: req.utente.ruolo === 'consulente' ? req.utente.consulente_id : null };
+  res.json(db.all(`SELECT f.*, CASE WHEN c.tipo = 'privato' AND (c.nome <> '' OR c.cognome <> '') THEN trim(c.cognome || ' ' || c.nome) ELSE c.ragione_sociale END AS cliente_nome,
+      c.telefono, c.cellulare, c.indirizzo, c.comune, a.tipologia, a.inizio AS data_vendita
+    FROM followup f LEFT JOIN clienti c ON c.id = f.cliente_id LEFT JOIN appuntamenti a ON a.id = f.appuntamento_id
+    WHERE (@stato = 'tutti' OR f.stato = @stato) AND f.data_prevista <= @fino
+      AND (@c IS NULL OR EXISTS (SELECT 1 FROM appuntamento_consulenti x WHERE x.appuntamento_id = f.appuntamento_id AND x.consulente_id = @c))
+    ORDER BY f.data_prevista LIMIT 1000`, [p]));
+});
+r.put('/followup/:id', tutti, (req, res) => {
+  const f = db.get('SELECT * FROM followup WHERE id = ?', id(req));
+  if (!f) throw errore(404, 'Richiamo non trovato');
+  const stato = req.body?.stato;
+  if (stato && !['da_fare', 'fatto', 'saltato'].includes(stato)) throw errore(400, 'Stato non valido');
+  db.update('followup', f.id, { stato, note: req.body?.note, data_prevista: req.body?.data_prevista, chiuso_il: stato ? (stato === 'da_fare' ? null : new Date().toISOString()) : undefined });
+  if (stato === 'fatto' && f.cliente_id) {
+    db.insert('attivita', { cliente_id: f.cliente_id, tipo: 'chiamata', testo: `Follow-up ${f.numero} fatto${req.body?.note ? ': ' + req.body.note : ''}`, utente_id: req.utente.id });
+    db.run("UPDATE clienti SET ultimo_contatto = datetime('now') WHERE id = ?", f.cliente_id);
+  }
+  res.json(db.get('SELECT * FROM followup WHERE id = ?', f.id));
+});
+
+// ── Trattative ─────────────────────────────────────────────────────────────────
+r.get('/trattative', tutti, (req, res) => res.json(db.all(`SELECT t.*, CASE WHEN c.tipo = 'privato' AND (c.nome <> '' OR c.cognome <> '') THEN trim(c.cognome || ' ' || c.nome) ELSE c.ragione_sociale END AS cliente_nome, k.nome AS consulente_nome
+  FROM trattative t JOIN clienti c ON c.id = t.cliente_id LEFT JOIN consulenti k ON k.id = t.consulente_id
+  WHERE (@c IS NULL OR t.consulente_id = @c) AND (@chiuse = 1 OR t.fase NOT IN ('vinta','persa') OR t.aggiornato_il >= date('now','-30 days'))
+  ORDER BY t.aggiornato_il DESC`, [{ c: req.utente.ruolo === 'consulente' ? req.utente.consulente_id : null, chiuse: req.query.chiuse ? 1 : 0 }])));
+r.post('/trattative', tutti, (req, res) => res.status(201).json(anagrafiche.crea('trattative', { ...req.body, consulente_id: req.body?.consulente_id || (req.utente.ruolo === 'consulente' ? req.utente.consulente_id : null) })));
+r.put('/trattative/:id', tutti, (req, res) => res.json(anagrafiche.modifica('trattative', id(req), req.body || {})));
+r.delete('/trattative/:id', tutti, (req, res) => { anagrafiche.elimina('trattative', id(req)); res.json({ ok: true }); });
+
+// ── Rete vendita e provvigioni ─────────────────────────────────────────────────
+r.get('/consulenti', tutti, (req, res) => res.json(req.utente.ruolo === 'consulente'
+  ? anagrafiche.consulenti().map((c) => ({ id: c.id, nome: c.nome, colore: c.colore, attivo: c.attivo, ...(c.id === req.utente.consulente_id ? c : {}) }))
+  : anagrafiche.consulenti()));
+r.get('/posizioni', tutti, (req, res) => res.json(db.all('SELECT * FROM posizioni ORDER BY nome')));
+for (const t of ['consulenti', 'posizioni']) {
+  r.post(`/${t}`, ufficio, (req, res) => res.status(201).json(anagrafiche.crea(t, req.body || {})));
+  r.put(`/${t}/:id`, ufficio, (req, res) => res.json(anagrafiche.modifica(t, id(req), req.body || {})));
+  r.delete(`/${t}/:id`, ufficio, (req, res) => { anagrafiche.elimina(t, id(req)); res.json({ ok: true }); });
+}
+r.get('/provvigioni', tutti, (req, res) => {
+  const p = { c: req.utente.ruolo === 'consulente' ? req.utente.consulente_id : (req.query.consulente_id ? Number(req.query.consulente_id) : null), dal: req.query.dal || '0000-01-01', al: req.query.al || '9999-12-31', stato: req.query.stato || 'tutte' };
+  res.json(db.all(`SELECT p.*, k.nome AS consulente_nome, a.inizio, a.tipologia, a.importo_venduto,
+      CASE WHEN c.tipo = 'privato' AND (c.nome <> '' OR c.cognome <> '') THEN trim(c.cognome || ' ' || c.nome) ELSE c.ragione_sociale END AS cliente_nome
+    FROM provvigioni p JOIN consulenti k ON k.id = p.consulente_id LEFT JOIN appuntamenti a ON a.id = p.appuntamento_id LEFT JOIN clienti c ON c.id = a.cliente_id
+    WHERE (@c IS NULL OR p.consulente_id = @c) AND p.maturata_il BETWEEN @dal AND @al
+      AND (@stato = 'tutte' OR (@stato = 'da_liquidare' AND p.liquidata_il IS NULL) OR (@stato = 'liquidate' AND p.liquidata_il IS NOT NULL))
+    ORDER BY p.maturata_il DESC`, [p]));
+});
+r.post('/provvigioni/liquida', ufficio, (req, res) => {
+  const ids = (req.body?.ids || []).map(Number).filter(Boolean);
+  const quando = req.body?.data || new Date().toISOString().slice(0, 10);
+  db.tx(() => { for (const x of ids) db.run('UPDATE provvigioni SET liquidata_il = ? WHERE id = ? AND liquidata_il IS NULL', [quando, x]); });
+  res.json({ liquidate: ids.length });
+});
+r.post('/provvigioni/:id/annulla-liquidazione', ufficio, (req, res) => { db.run('UPDATE provvigioni SET liquidata_il = NULL WHERE id = ?', id(req)); res.json({ ok: true }); });
+
+// ── Tabelle per la fatturazione ────────────────────────────────────────────────
+r.get('/articoli', tutti, (req, res) => res.json(db.all('SELECT a.*, l.percentuale AS aliquota_perc, l.natura, l.riferimento_normativo FROM articoli a LEFT JOIN aliquote l ON l.id = a.aliquota_id ORDER BY a.attivo DESC, a.descrizione COLLATE NOCASE')));
+r.get('/aliquote', tutti, (req, res) => res.json(db.all('SELECT * FROM aliquote ORDER BY percentuale DESC, codice')));
+r.get('/condizioni-pagamento', tutti, (req, res) => res.json(db.all('SELECT * FROM condizioni_pagamento ORDER BY attiva DESC, nome').map((c) => ({ ...c, rate: JSON.parse(c.rate) }))));
+for (const t of ['articoli', 'aliquote', 'condizioni_pagamento']) {
+  const url = t.replace('_', '-');
+  r.post(`/${url}`, ufficio, (req, res) => res.status(201).json(anagrafiche.crea(t, req.body || {})));
+  r.put(`/${url}/:id`, ufficio, (req, res) => res.json(anagrafiche.modifica(t, id(req), req.body || {})));
+  r.delete(`/${url}/:id`, ufficio, (req, res) => { anagrafiche.elimina(t, id(req)); res.json({ ok: true }); });
+}
+
+// ── Documenti ──────────────────────────────────────────────────────────────────
+r.get('/documenti', ufficio, (req, res) => {
+  const q = req.query;
+  const where = []; const p = {};
+  if (q.tipo) { where.push('d.tipo = @tipo'); p.tipo = q.tipo; }
+  if (q.stato) { where.push('d.stato = @stato'); p.stato = q.stato; }
+  if (q.stato_sdi) { where.push('d.stato_sdi = @sdi'); p.sdi = q.stato_sdi; }
+  if (q.cliente_id) { where.push('d.cliente_id = @cli'); p.cli = Number(q.cliente_id); }
+  if (q.dal) { where.push('d.data >= @dal'); p.dal = q.dal; }
+  if (q.al) { where.push('d.data <= @al'); p.al = q.al; }
+  if (q.da_easyfatt) where.push("d.stato = 'emesso' AND d.easyfatt_esportato_il IS NULL AND d.tipo IN ('fattura','nota_credito')");
+  if (q.q) { where.push("(json_extract(d.cliente, '$.ragione_sociale') LIKE @q OR CAST(d.numero AS TEXT) = @qn OR d.causale LIKE @q)"); p.q = `%${q.q}%`; p.qn = q.q; }
+  const righe = db.all(`SELECT d.id, d.tipo, d.sezionale, d.anno, d.numero, d.data, d.stato, d.stato_sdi, d.cliente_id, d.imponibile, d.iva, d.totale, d.da_pagare,
+      d.easyfatt_esportato_il, d.email_inviata_il, d.nyxa_ref IS NOT NULL AS da_nyxa,
+      COALESCE(NULLIF(json_extract(d.cliente, '$.ragione_sociale'), ''), trim(COALESCE(json_extract(d.cliente,'$.cognome'),'') || ' ' || COALESCE(json_extract(d.cliente,'$.nome'),'')), c.ragione_sociale) AS cliente_nome,
+      (SELECT COALESCE(SUM(importo),0) FROM scadenze s WHERE s.documento_id = d.id AND s.pagato_il IS NULL) AS residuo
+    FROM documenti d LEFT JOIN clienti c ON c.id = d.cliente_id ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+    ORDER BY d.stato = 'bozza' DESC, d.data DESC, d.numero DESC, d.id DESC LIMIT ${Math.min(Number(q.limite) || 500, 5000)}`, [p]);
+  res.json(righe);
+});
+r.post('/documenti', ufficio, (req, res) => res.status(201).json(documenti.crea(req.body || {}, req.utente.id)));
+r.post('/documenti/easyfatt', ufficio, (req, res) => {
+  const out = documenti.esportaEasyfatt((req.body?.ids || []).map(Number));
+  res.json({ nomeFile: out.nomeFile, percorso: out.percorso, documenti: out.documenti, xml: out.percorso ? undefined : out.xml });
+});
+r.get('/documenti/:id', ufficio, (req, res) => { const d = documenti.carica(id(req)); if (!d) throw errore(404, 'Documento non trovato'); res.json(d); });
+r.put('/documenti/:id', ufficio, (req, res) => res.json(documenti.modifica(id(req), req.body || {})));
+r.delete('/documenti/:id', ufficio, (req, res) => { documenti.elimina(id(req)); res.json({ ok: true }); });
+r.post('/documenti/:id/emetti', ufficio, (req, res) => {
+  const d = documenti.emetti(id(req));
+  res.json(nyxa.dopoEmissione(d.id) ? documenti.carica(d.id) : d);
+});
+r.post('/documenti/:id/converti', ufficio, (req, res) => res.status(201).json(documenti.converti(id(req), req.body?.verso, req.utente.id)));
+r.post('/documenti/:id/duplica', ufficio, (req, res) => {
+  const d = documenti.carica(id(req));
+  if (!d) throw errore(404, 'Documento non trovato');
+  res.status(201).json(documenti.crea({ tipo: d.tipo, cliente_id: d.cliente_id, causale: d.causale, note: d.note, condizione_pagamento_id: d.condizione_pagamento_id, modalita_pagamento: d.modalita_pagamento, split_payment: d.split_payment, righe: d.righe.filter((x) => !/^Imposta di bollo/.test(x.descrizione)) }, req.utente.id));
+});
+r.post('/documenti/:id/stato-sdi', ufficio, (req, res) => res.json(documenti.impostaStatoSdi(id(req), req.body?.stato, req.body?.identificativo)));
+r.get('/documenti/:id/xml', ufficio, (req, res) => {
+  const out = documenti.xmlFatturaPA(id(req));
+  res.type('application/xml').attachment(out.nomeFile).send(out.xml);
+});
+r.get('/documenti/:id/easyfatt', ufficio, (req, res) => {
+  const out = documenti.esportaEasyfatt([id(req)], { scrivi: false });
+  res.type('application/xml').attachment(out.nomeFile).send(out.xml);
+});
+r.get('/documenti/:id/pdf', ufficio, async (req, res) => {
+  const d = documenti.carica(id(req));
+  if (!d) throw errore(404, 'Documento non trovato');
+  const buf = await pdf.genera(d);
+  const nome = `${pdf.TITOLI[d.tipo]}_${String(d.numero_completo).replace(/\//g, '-')}.pdf`;
+  res.type('application/pdf').set('Content-Disposition', `${req.query.scarica ? 'attachment' : 'inline'}; filename="${nome}"`).send(buf);
+});
+r.post('/documenti/:id/email', ufficio, async (req, res) => {
+  const d = documenti.carica(id(req));
+  if (!d) throw errore(404, 'Documento non trovato');
+  if (d.stato === 'bozza') throw errore(409, 'Emetti il documento prima di inviarlo');
+  const buf = await pdf.genera(d);
+  const az = db.getSetting('azienda', {});
+  const titolo = `${pdf.TITOLI[d.tipo]} n. ${d.numero_completo} del ${pdf.dataIt(d.data)}`;
+  await email.invia({
+    a: req.body?.a || d.cliente.email, oggetto: req.body?.oggetto || `${titolo} — ${az.ragione_sociale || ''}`.trim(),
+    testo: req.body?.testo || `Gentile cliente,\nin allegato ${titolo.toLowerCase()} (${pdf.euro(d.totale)}).${['fattura', 'nota_credito'].includes(d.tipo) ? '\nQuesta è una copia di cortesia: il documento fiscale le arriva tramite il Sistema di Interscambio.' : ''}\n\nCordiali saluti`,
+    allegati: [{ filename: `${titolo.replace(/[^\w .-]/g, '-')}.pdf`, content: buf }],
+  });
+  db.update('documenti', d.id, { email_inviata_il: new Date().toISOString() });
+  if (d.cliente_id) db.insert('attivita', { cliente_id: d.cliente_id, tipo: 'email', testo: `Inviato per email: ${titolo}`, utente_id: req.utente.id });
+  res.json({ ok: true });
+});
+
+// ── Scadenzario ────────────────────────────────────────────────────────────────
+r.get('/scadenze', ufficio, (req, res) => {
+  const p = { dir: req.query.direzione || 'tutte', stato: req.query.stato || 'aperte', dal: req.query.dal || '0000-01-01', al: req.query.al || '9999-12-31' };
+  res.json(db.all(`SELECT s.*, d.tipo, d.numero, d.sezionale, d.data AS data_documento, d.cliente_id,
+      COALESCE(json_extract(d.cliente, '$.ragione_sociale'), f.fornitore) AS controparte, f.numero AS numero_ricevuta
+    FROM scadenze s LEFT JOIN documenti d ON d.id = s.documento_id LEFT JOIN fatture_ricevute f ON f.id = s.fattura_ricevuta_id
+    WHERE (@dir = 'tutte' OR s.direzione = @dir) AND s.data BETWEEN @dal AND @al
+      AND ((@stato = 'aperte' AND s.pagato_il IS NULL) OR (@stato = 'scadute' AND s.pagato_il IS NULL AND s.data < date('now')) OR (@stato = 'pagate' AND s.pagato_il IS NOT NULL) OR @stato = 'tutte')
+    ORDER BY s.data LIMIT 2000`, [p]));
+});
+r.put('/scadenze/:id', ufficio, (req, res) => {
+  const s = db.get('SELECT * FROM scadenze WHERE id = ?', id(req));
+  if (!s) throw errore(404, 'Scadenza non trovata');
+  db.update('scadenze', s.id, { pagato_il: req.body?.pagato_il === undefined ? undefined : req.body.pagato_il || null, data: req.body?.data, note: req.body?.note });
+  res.json(db.get('SELECT * FROM scadenze WHERE id = ?', s.id));
+});
+
+// ── Fatture ricevute e ricezione file ──────────────────────────────────────────
+r.get('/fatture-ricevute', ufficio, (req, res) => {
+  const p = { q: req.query.q ? `%${req.query.q}%` : null, dal: req.query.dal || '0000-01-01', al: req.query.al || '9999-12-31', da_registrare: req.query.da_registrare ? 1 : 0 };
+  res.json(db.all(`SELECT f.id, f.fornitore, f.fornitore_piva, f.tipo_documento, f.numero, f.data, f.imponibile, f.iva, f.totale, f.categoria, f.registrata, f.origine, f.ricevuta_il, f.nome_file,
+      (SELECT COALESCE(SUM(importo),0) FROM scadenze s WHERE s.fattura_ricevuta_id = f.id AND s.pagato_il IS NULL) AS residuo
+    FROM fatture_ricevute f WHERE (@q IS NULL OR f.fornitore LIKE @q OR f.numero LIKE @q OR f.fornitore_piva LIKE @q) AND f.data BETWEEN @dal AND @al AND (@da_registrare = 0 OR f.registrata = 0)
+    ORDER BY f.data DESC, f.id DESC LIMIT 2000`, [p]));
+});
+r.get('/fatture-ricevute/:id', ufficio, (req, res) => {
+  const f = db.get('SELECT * FROM fatture_ricevute WHERE id = ?', id(req));
+  if (!f) throw errore(404, 'Fattura non trovata');
+  res.json({ ...f, xml: undefined, righe: JSON.parse(f.righe), riepilogo: JSON.parse(f.riepilogo), scadenze: db.all('SELECT * FROM scadenze WHERE fattura_ricevuta_id = ? ORDER BY data', f.id) });
+});
+r.get('/fatture-ricevute/:id/xml', ufficio, (req, res) => {
+  const f = db.get('SELECT xml, nome_file FROM fatture_ricevute WHERE id = ?', id(req));
+  if (!f) throw errore(404, 'Fattura non trovata');
+  res.type('application/xml').attachment((f.nome_file || 'fattura.xml').replace(/\.p7m$/i, '')).send(f.xml);
+});
+r.put('/fatture-ricevute/:id', ufficio, (req, res) => {
+  db.update('fatture_ricevute', id(req), { categoria: req.body?.categoria, registrata: req.body?.registrata === undefined ? undefined : req.body.registrata ? 1 : 0, note: req.body?.note });
+  res.json({ ok: true });
+});
+r.delete('/fatture-ricevute/:id', admin, (req, res) => { db.run('DELETE FROM fatture_ricevute WHERE id = ?', id(req)); res.json({ ok: true }); });
+
+r.post('/ricezione/carica', ufficio, express.json({ limit: '60mb' }), (req, res) => {
+  const files = Array.isArray(req.body?.files) ? req.body.files : [];
+  if (!files.length) throw errore(400, 'Nessun file');
+  const esiti = files.flatMap((f) => ricezione.importaFile(Buffer.from(String(f.contenuto || ''), 'base64'), String(f.nome || 'file.xml')));
+  res.json(esiti);
+});
+r.post('/ricezione/cartelle', ufficio, (req, res) => res.json(ricezione.leggiCartelle()));
+r.get('/notifiche-sdi', ufficio, (req, res) => res.json(db.all(`SELECT n.*, d.numero, d.sezionale, d.tipo AS tipo_doc FROM notifiche_sdi n LEFT JOIN documenti d ON d.id = n.documento_id
+  WHERE (@libere = 0 OR n.documento_id IS NULL) ORDER BY n.ricevuta_il DESC LIMIT 500`, [{ libere: req.query.libere ? 1 : 0 }])));
+r.put('/notifiche-sdi/:id', ufficio, (req, res) => {
+  const n = db.get('SELECT * FROM notifiche_sdi WHERE id = ?', id(req));
+  if (!n) throw errore(404, 'Notifica non trovata');
+  const docId = Number(req.body?.documento_id);
+  const stato = require('../lib/notificheSdi').TIPI[n.tipo]?.stato;
+  db.tx(() => {
+    db.update('notifiche_sdi', n.id, { documento_id: docId });
+    if (stato) db.update('documenti', docId, { stato_sdi: stato, sdi_identificativo: n.sdi_identificativo || undefined });
+  });
+  res.json({ ok: true });
+});
+
+// ── Report ─────────────────────────────────────────────────────────────────────
+r.get('/report/vendite', tutti, (req, res) => res.json(report.vendite(req.query, req.utente)));
+r.get('/report/vendite.csv', tutti, (req, res) => {
+  const out = report.vendite(req.query, req.utente);
+  res.type('text/csv').attachment(`vendite-per-${out.raggruppa}.csv`).send(report.csv(out.righe, [['gruppo', out.raggruppa], ['appuntamenti', 'Appuntamenti'], ['vendite', 'Vendite'], ['conversione', 'Conversione %'], ['venduto', 'Venduto €'], ['nominativi', 'Nominativi'], ['dimostrazioni', 'Dimostrazioni'], ['assistenze', 'Assistenze'], ['consumabili', 'Consumabili']]));
+});
+r.get('/report/fatturato', ufficio, (req, res) => res.json(report.fatturato(req.query)));
+r.get('/report/documenti.csv', ufficio, (req, res) => {
+  const righe = db.all(`SELECT tipo, CAST(numero AS TEXT) || CASE WHEN sezionale <> '' THEN '/' || sezionale ELSE '' END AS numero, data, json_extract(cliente,'$.ragione_sociale') AS cliente,
+    json_extract(cliente,'$.partita_iva') AS piva, imponibile, iva, totale, stato_sdi FROM documenti WHERE stato = 'emesso' AND data BETWEEN ? AND ? ORDER BY data, numero`, [req.query.dal || '0000-01-01', req.query.al || '9999-12-31']);
+  res.type('text/csv').attachment('registro-vendite.csv').send(report.csv(righe, [['tipo', 'Tipo'], ['numero', 'Numero'], ['data', 'Data'], ['cliente', 'Cliente'], ['piva', 'P.IVA'], ['imponibile', 'Imponibile'], ['iva', 'IVA'], ['totale', 'Totale'], ['stato_sdi', 'Stato SdI']]));
+});
+r.get('/report/acquisti.csv', ufficio, (req, res) => {
+  const righe = db.all('SELECT fornitore, fornitore_piva, tipo_documento, numero, data, imponibile, iva, totale, categoria FROM fatture_ricevute WHERE data BETWEEN ? AND ? ORDER BY data', [req.query.dal || '0000-01-01', req.query.al || '9999-12-31']);
+  res.type('text/csv').attachment('registro-acquisti.csv').send(report.csv(righe, [['fornitore', 'Fornitore'], ['fornitore_piva', 'P.IVA'], ['tipo_documento', 'Tipo'], ['numero', 'Numero'], ['data', 'Data'], ['imponibile', 'Imponibile'], ['iva', 'IVA'], ['totale', 'Totale'], ['categoria', 'Categoria']]));
+});
+
+// ── Impostazioni ───────────────────────────────────────────────────────────────
+const SEZIONI = ['azienda', 'documenti', 'followup', 'appuntamenti', 'easyfatt', 'sdi', 'vendite', 'solleciti', 'assistenza'];
+r.get('/impostazioni', tutti, (req, res) => res.json(Object.fromEntries(SEZIONI.map((s) => [s, db.getSetting(s, DEFAULT_SETTINGS[s])]))));
+r.put('/impostazioni/:sezione', ufficio, (req, res) => {
+  const s = req.params.sezione;
+  if (!SEZIONI.includes(s)) throw errore(404, 'Sezione sconosciuta');
+  if (s === 'azienda' && req.body?.partita_iva && !require('../lib/validazione').partitaIvaValida(req.body.partita_iva)) throw errore(400, 'Partita IVA dell\'azienda non valida');
+  if (s === 'vendite') {
+    const canali = (Array.isArray(req.body?.canali) ? req.body.canali : []).filter((c) => CANALI.includes(c));
+    if (!canali.length) throw errore(400, 'Scegli almeno un modo in cui vendete');
+    req.body = { canali };
+  }
+  if (s === 'solleciti' && req.body) {
+    const g = [...new Set((Array.isArray(req.body.giorni) ? req.body.giorni : []).map(Number).filter((n) => Number.isInteger(n) && n > 0 && n <= 365))].sort((x, y) => x - y);
+    if (req.body.giorni !== undefined && !g.length) throw errore(400, 'Indica almeno un giorno di ritardo per i solleciti automatici');
+    if (req.body.giorni !== undefined) req.body.giorni = g;
+  }
+  if (s === 'assistenza' && req.body?.sla_ore) {
+    for (const k of ['urgente', 'alta', 'normale', 'bassa']) { const n = Number(req.body.sla_ore[k]); if (!(n > 0 && n <= 24 * 30)) throw errore(400, `Tempo di risposta per la priorità ${k} non valido`); req.body.sla_ore[k] = n; }
+    if (req.body.categorie) req.body.categorie = [...new Set(req.body.categorie.map((c) => String(c).trim().slice(0, 60)).filter(Boolean))];
+  }
+  if (s === 'easyfatt') for (const k of ['cartella_scambio', 'cartella_ricevute']) if (req.body?.[k] && !path.isAbsolute(req.body[k])) throw errore(400, 'Indica il percorso completo della cartella (es. C:\\Easyfatt\\Scambio)');
+  const val = { ...db.getSetting(s, DEFAULT_SETTINGS[s]), ...(req.body || {}) };
+  db.setSetting(s, val);
+  res.json(val);
+});
+r.get('/impostazioni/email', ufficio, (req, res) => res.json(email.pubblica()));
+r.put('/impostazioni/email', admin, (req, res) => res.json(email.salvaConfig(req.body || {})));
+r.post('/impostazioni/email/prova', admin, async (req, res) => { await email.invia({ a: req.body?.a, oggetto: 'Prova da Nautilus', testo: 'Il server di posta è configurato correttamente.' }); res.json({ ok: true }); });
+r.get('/cartelle/verifica', ufficio, (req, res) => {
+  const p = String(req.query.percorso || '');
+  let esito;
+  try { fs.accessSync(p, fs.constants.R_OK | fs.constants.W_OK); esito = { ok: fs.statSync(p).isDirectory(), messaggio: 'Cartella raggiungibile in lettura e scrittura' }; }
+  catch { esito = { ok: false, messaggio: 'Cartella non trovata o senza permessi' }; }
+  res.json(esito);
+});
+
+// Connettore Nyxa
+r.get('/nyxa', ufficio, (req, res) => res.json(nyxa.pubblica()));
+r.put('/nyxa', admin, (req, res) => res.json(nyxa.salvaConfig(req.body || {})));
+r.post('/nyxa/prova', admin, async (req, res) => res.json(await nyxa.prova()));
+r.post('/nyxa/sincronizza', ufficio, async (req, res) => res.json(await nyxa.sincronizza()));
+
+// ── Abbonamenti dei privati e pagamenti online (da Nyxa) ──────────────────────────
+const NOME_C = `CASE WHEN c.tipo = 'privato' AND (c.nome <> '' OR c.cognome <> '') THEN trim(c.cognome || ' ' || c.nome) ELSE c.ragione_sociale END`;
+r.get('/abbonamenti', ufficio, (req, res) => {
+  const p = { stato: req.query.stato || null, q: req.query.q ? `%${req.query.q}%` : null, piano: req.query.piano || null };
+  const filtroStato = { attivi: "a.stato = 'active'", sospesi: "a.stato IN ('past_due','pending_payment')", disdetta: "a.stato = 'active' AND a.rinnovo_auto = 0", chiusi: "a.stato IN ('cancelled','left','suspended','paused')" }[p.stato] || '1';
+  res.json({
+    abbonamenti: db.all(`SELECT a.*, ${NOME_C} AS cliente_nome, c.email, c.codice_fiscale, c.cellulare,
+        (SELECT COALESCE(SUM(importo),0) FROM pagamenti_online x WHERE x.cliente_id = a.cliente_id AND x.stato = 'paid') AS pagato_totale
+      FROM abbonamenti a JOIN clienti c ON c.id = a.cliente_id
+      WHERE ${filtroStato} AND (@piano IS NULL OR a.piano = @piano) AND (@q IS NULL OR c.nome LIKE @q OR c.cognome LIKE @q OR c.email LIKE @q OR c.codice_fiscale LIKE @q)
+      ORDER BY a.stato = 'past_due' DESC, a.stato = 'pending_payment' DESC, a.prossimo_rinnovo LIMIT 5000`, [p]),
+    kpi: cassa.kpiAbbonamenti(),
+  });
+});
+r.get('/pagamenti-online', ufficio, (req, res) => {
+  const p = { dal: req.query.dal || '0000-01-01', al: `${req.query.al || '9999-12-31'}T99`, stato: req.query.stato || null, soggetto: req.query.soggetto || null, cli: req.query.cliente_id ? Number(req.query.cliente_id) : null };
+  res.json(db.all(`SELECT x.*, ${NOME_C} AS cliente_nome, c.codice_fiscale, c.partita_iva, d.numero AS documento_numero, d.sezionale AS documento_sezionale, d.stato AS documento_stato
+    FROM pagamenti_online x LEFT JOIN clienti c ON c.id = x.cliente_id LEFT JOIN documenti d ON d.id = x.documento_id
+    WHERE COALESCE(x.pagato_il, x.creato_il) BETWEEN @dal AND @al AND (@stato IS NULL OR x.stato = @stato) AND (@soggetto IS NULL OR x.soggetto = @soggetto) AND (@cli IS NULL OR x.cliente_id = @cli)
+    ORDER BY COALESCE(x.pagato_il, x.creato_il) DESC LIMIT 5000`, [p]));
+});
+// Registro degli incassi online (corrispettivi): importi IVA inclusa con lo scorporo all'aliquota indicata.
+r.get('/pagamenti-online.csv', ufficio, (req, res) => {
+  const aliq = Number(req.query.aliquota ?? 22);
+  const righe = db.all(`SELECT substr(x.pagato_il,1,10) AS data, x.descrizione, x.riferimento, ${NOME_C} AS cliente, c.codice_fiscale, c.partita_iva, x.importo,
+      CASE WHEN x.documento_id IS NOT NULL THEN 'fattura ' || d.numero ELSE '' END AS documento
+    FROM pagamenti_online x LEFT JOIN clienti c ON c.id = x.cliente_id LEFT JOIN documenti d ON d.id = x.documento_id
+    WHERE x.stato = 'paid' AND x.pagato_il BETWEEN ? AND ? ORDER BY x.pagato_il`, [req.query.dal || '0000-01-01', `${req.query.al || '9999-12-31'}T99`])
+    .map((x) => { const imp = Math.round((x.importo / (1 + aliq / 100)) * 100) / 100; return { ...x, imponibile: imp, iva: Math.round((x.importo - imp) * 100) / 100 }; });
+  res.type('text/csv').attachment('incassi-online.csv').send(report.csv(righe, [['data', 'Data'], ['descrizione', 'Descrizione'], ['riferimento', 'Riferimento'], ['cliente', 'Cliente'], ['codice_fiscale', 'Codice fiscale'], ['partita_iva', 'P.IVA'], ['importo', 'Totale'], ['imponibile', `Imponibile (IVA ${aliq}%)`], ['iva', 'IVA'], ['documento', 'Fattura']]));
+});
+// Fattura per un pagamento online (per esempio un privato che la chiede): bozza con l'importo IVA inclusa scorporato.
+r.post('/pagamenti-online/:id/fattura', ufficio, (req, res) => {
+  const x = db.get('SELECT * FROM pagamenti_online WHERE id = ?', id(req));
+  if (!x) throw errore(404, 'Pagamento non trovato');
+  if (x.stato !== 'paid') throw errore(409, 'Si fattura solo un pagamento incassato');
+  if (x.documento_id) throw errore(409, 'Questo pagamento ha già la sua fattura');
+  if (!x.cliente_id) throw errore(400, 'Il pagamento non è collegato a un cliente: sincronizza Nyxa');
+  const aliq = Number(req.body?.aliquota_perc ?? 22);
+  const d = documenti.crea({
+    tipo: 'fattura', cliente_id: x.cliente_id, causale: `NYXA — ${x.descrizione}`, modalita_pagamento: 'MP08',
+    note_interne: `Pagamento online ${x.riferimento || x.nyxa_id} del ${String(x.pagato_il).slice(0, 10)}`,
+    righe: [{ descrizione: `${x.descrizione} NYXA`, quantita: 1, prezzo: Math.round((x.importo / (1 + aliq / 100)) * 100) / 100, aliquota_perc: aliq }],
+  }, req.utente.id);
+  db.update('pagamenti_online', x.id, { documento_id: d.id });
+  res.status(201).json(d);
+});
+
+// ── Cassa e solleciti ──────────────────────────────────────────────────────────────
+r.get('/cassa', ufficio, (req, res) => res.json(cassa.riepilogo(req.query)));
+r.put('/cassa/saldo', ufficio, (req, res) => res.json(cassa.salvaSaldo(req.body?.importo, req.body?.il)));
+r.get('/solleciti', ufficio, (req, res) => res.json(solleciti.daSollecitare()));
+r.get('/solleciti/storico', ufficio, (req, res) => res.json(solleciti.storico(req.query)));
+r.post('/solleciti', ufficio, async (req, res) => res.status(201).json(await solleciti.sollecita(req.body || {}, req.utente)));
+r.post('/solleciti/giro', ufficio, async (req, res) => res.json(await solleciti.giroAutomatico({ forza: true })));
+
+// ── Assistenza ─────────────────────────────────────────────────────────────────────
+r.get('/ticket', ufficio, (req, res) => res.json({ ticket: assistenza.elenco(req.query, req.utente), contatori: assistenza.contatori(req.utente), statistiche: assistenza.statistiche() }));
+r.get('/ticket/contatori', ufficio, (req, res) => res.json(assistenza.contatori(req.utente)));
+r.post('/ticket', ufficio, (req, res) => res.status(201).json(assistenza.crea(req.body || {}, req.utente)));
+r.post('/ticket/sincronizza', ufficio, async (req, res) => res.json(await assistenza.daNyxa()));
+r.get('/ticket/:id', ufficio, (req, res) => { const t = assistenza.carica(id(req)); if (!t) throw errore(404, 'Ticket non trovato'); res.json(t); });
+r.put('/ticket/:id', ufficio, (req, res) => res.json(assistenza.modifica(id(req), req.body || {}, req.utente)));
+r.post('/ticket/:id/messaggi', ufficio, async (req, res) => res.status(201).json(await assistenza.rispondi(id(req), req.body || {}, req.utente)));
+r.delete('/ticket/:id', admin, (req, res) => { assistenza.elimina(id(req)); res.json({ ok: true }); });
+
+// ── Mailing list (su Nyxa) ─────────────────────────────────────────────────────────
+// Gli iscritti sono quelli di Nyxa (consenso dato dal modulo Contatti, disiscrizione in ogni email): qui si scrivono e
+// si mandano le mail. Nautilus non tiene copia degli iscritti.
+const mx = (p, o) => nyxa.chiama(`/mailing${p}`, o);
+r.get('/mailing', ufficio, async (req, res) => {
+  const [camp, iscr] = await Promise.all([mx('/campaigns'), mx('/subscribers')]);
+  res.json({ campagne: camp.campaigns || [], attivi: camp.active ?? iscr.stats?.active ?? 0, statistiche: iscr.stats || {} });
+});
+r.get('/mailing/iscritti', ufficio, async (req, res) => res.json(await mx('/subscribers')));
+r.delete('/mailing/iscritti/:sid', admin, async (req, res) => res.json(await mx(`/subscribers/${encodeURIComponent(req.params.sid)}`, { method: 'DELETE' })));
+r.post('/mailing/campagne', ufficio, async (req, res) => res.status(201).json(await mx('/campaigns', { method: 'POST', body: req.body || {} })));
+r.put('/mailing/campagne/:cid', ufficio, async (req, res) => res.json(await mx(`/campaigns/${encodeURIComponent(req.params.cid)}`, { method: 'PUT', body: req.body || {} })));
+r.delete('/mailing/campagne/:cid', ufficio, async (req, res) => res.json(await mx(`/campaigns/${encodeURIComponent(req.params.cid)}`, { method: 'DELETE' })));
+r.post('/mailing/campagne/:cid/duplica', ufficio, async (req, res) => res.status(201).json(await mx(`/campaigns/${encodeURIComponent(req.params.cid)}/duplicate`, { method: 'POST' })));
+r.get('/mailing/campagne/:cid/anteprima', ufficio, async (req, res) => res.json(await mx(`/campaigns/${encodeURIComponent(req.params.cid)}/preview`)));
+r.post('/mailing/campagne/:cid/prova', ufficio, async (req, res) => res.json(await mx(`/campaigns/${encodeURIComponent(req.params.cid)}/test`, { method: 'POST', body: { to: req.body?.a } })));
+r.post('/mailing/campagne/:cid/invia', admin, async (req, res) => {
+  const out = await mx(`/campaigns/${encodeURIComponent(req.params.cid)}/send`, { method: 'POST' });
+  db.log('mailing', `Mail inviata a ${out.total} iscritti`, 'info', req.utente.id);
+  res.json(out);
+});
+
+// Utenti
+r.get('/operatori', ufficio, (req, res) => res.json(db.all("SELECT id, nome, username, ruolo, attivo FROM utenti WHERE ruolo <> 'consulente' ORDER BY nome, username")));
+r.get('/utenti', admin, (req, res) => res.json(db.all('SELECT * FROM utenti ORDER BY username').map(auth.pubblico)));
+r.post('/utenti', admin, (req, res) => res.status(201).json(auth.creaUtente({ ...req.body, deve_cambiare_password: true })));
+r.put('/utenti/:id', admin, (req, res) => {
+  const u = db.get('SELECT * FROM utenti WHERE id = ?', id(req));
+  if (!u) throw errore(404, 'Utente non trovato');
+  const ruolo = req.body?.ruolo;
+  if (u.id === req.utente.id && ((ruolo && ruolo !== 'admin') || req.body?.attivo === false)) throw errore(400, 'Non puoi togliere a te stesso il ruolo di amministratore');
+  if (ruolo && !['admin', 'ufficio', 'consulente'].includes(ruolo)) throw errore(400, 'Ruolo non valido');
+  db.update('utenti', u.id, { nome: req.body?.nome, email: req.body?.email, ruolo, consulente_id: req.body?.consulente_id === '' ? null : req.body?.consulente_id, attivo: req.body?.attivo });
+  if (req.body?.attivo === false) db.run('DELETE FROM sessioni WHERE utente_id = ?', u.id);
+  res.json(auth.pubblico(db.get('SELECT * FROM utenti WHERE id = ?', u.id)));
+});
+r.post('/utenti/:id/password', admin, (req, res) => {
+  auth.cambiaPassword(id(req), null, req.body?.nuova, { forza: true });
+  db.run('UPDATE utenti SET deve_cambiare_password = 1 WHERE id = ?', id(req));
+  res.json({ ok: true });
+});
+
+// Manutenzione
+r.get('/registro', ufficio, (req, res) => res.json(db.all('SELECT * FROM registro ORDER BY id DESC LIMIT 300')));
+r.get('/backup', admin, (req, res) => {
+  const file = path.join(os.tmpdir(), `nautilus-backup-${Date.now()}.db`);
+  db.run('VACUUM INTO ?', file);
+  res.download(file, `nautilus-${new Date().toISOString().slice(0, 10)}.db`, () => fs.rm(file, () => {}));
+});
+r.post('/import/simpcrm', admin, express.json({ limit: '200mb' }), (req, res) => {
+  const file = path.join(os.tmpdir(), `simpcrm-${Date.now()}.db`);
+  fs.writeFileSync(file, Buffer.from(String(req.body?.contenuto || ''), 'base64'));
+  try { res.json(require('../lib/importaSimpcrm').importa(file)); } finally { fs.rm(file, () => {}); }
+});
+
+// ── Piattaforma Nyxa ───────────────────────────────────────────────────────────────
+// Il lavoro quotidiano sul pannello admin di Nyxa, da qui: solo le operazioni in elenco (lib/piattaforma.js).
+r.use('/piattaforma', ufficio, (req, res, next) => (/\/import(\/preview)?$/.test(req.path) ? express.json({ limit: '8mb' })(req, res, next) : next()));
+r.all('/piattaforma/*percorso', ufficio, async (req, res) => {
+  const out = await piattaforma.inoltra({ metodo: req.method, percorso: req.path.replace(/^\/piattaforma/, ''), query: req.query, body: req.body, utente: req.utente });
+  res.json(out ?? { ok: true });
+});
+
+module.exports = r;
