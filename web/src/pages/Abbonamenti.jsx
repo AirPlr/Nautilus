@@ -5,6 +5,7 @@ import { Avviso, Badge, Btn, Caricamento, Scelta, Tabs, Testata, Vuoto, useApp, 
 import { post, scarica } from '../api.js';
 import { data, euro, relativo } from '../formato.js';
 import { FinestraSollecito } from './Solleciti.jsx';
+import { NuovoPrivato } from './PrivatoNyxa.jsx';
 
 export const PIANI = { base: 'Base', completo: 'Completo', totale: 'Totale', famiglia: 'Famiglia', pillole: 'MicroFlash' };
 export const STATI_ABB = {
@@ -16,13 +17,17 @@ const periodo = (p) => (p === 'annual' ? 'annuale' : 'mensile');
 
 export default function Abbonamenti({ query = {} }) {
   const [vista, setVista] = useState(query.vista || 'abbonati');
+  const [nuovo, setNuovo] = useState(false);
+  const [giro, setGiro] = useState(0);
   return (
     <>
       <Testata titolo="Abbonamenti" sotto="Privati abbonati su Nyxa e pagamenti online (Revolut Pay)">
         <Btn icona="aggiorna" onClick={() => vai('/impostazioni/nyxa')}>Connettore Nyxa</Btn>
+        <Btn v="primario" icona="piu" onClick={() => setNuovo(true)}>Nuovo abbonato</Btn>
       </Testata>
+      {nuovo && <NuovoPrivato onChiudi={() => { setNuovo(false); setGiro((g) => g + 1); }} />}
       <div className="row-wrap mb"><Tabs valore={vista} onChange={setVista} voci={[['abbonati', 'Abbonati'], ['pagamenti', 'Pagamenti online']]} /></div>
-      {vista === 'abbonati' ? <Abbonati stato={query.stato} /> : <Pagamenti />}
+      {vista === 'abbonati' ? <Abbonati stato={query.stato} key={giro} /> : <Pagamenti />}
     </>
   );
 }

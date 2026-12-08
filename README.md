@@ -16,6 +16,8 @@ Cosa fa:
 - **Assistenza**: ticket con priorità, categorie, assegnazione, tempi di prima risposta (SLA), conversazione e note interne.
 - In base a come vende l'azienda: **agenda** e appuntamenti, **richiami** post-vendita, **rete vendita** con provvigioni, **trattative** in kanban;
   per la vendita online, **abbonamenti** dei privati, **pagamenti online** e **mailing list** (tramite Nyxa).
+- **Piattaforma**: il lavoro quotidiano del pannello di Nyxa senza entrarci. Aziende (persone protette, import, phishing simulato,
+  dark web, Academy, conteggi mensili da fatturare, sospensione), privati, codici promo, rivenditori e consegna delle email.
 
 ## Requisiti
 
@@ -94,7 +96,10 @@ pagamenti online, solleciti, assistenza e mailing list.
    - `billing.view`: legge fatture (in Nautilus diventano bozze da controllare ed emettere), abbonati privati e registro dei pagamenti;
    - `billing.manage`: per i solleciti via Nyxa e per segnare pagate su Nyxa le fatture incassate in Nautilus;
    - `support.manage`: per l'assistenza (legge le richieste, risponde da Nautilus);
-   - `campaigns.manage`: per la mailing list.
+   - `campaigns.manage`: per la mailing list e il phishing simulato;
+   - per la pagina *Piattaforma* anche `companies.manage`, `employees.manage`, `breaches.manage`, `privateUsers.manage`,
+     `promo.manage`, `metrics.view` e, per gli indirizzi esclusi dagli invii, `settings.manage`.
+   Se manca un permesso, Nautilus dice quale aggiungere al token.
 2. *Impostazioni → Nyxa*: indirizzo, token (salvato cifrato), cosa sincronizzare, poi **Prova** e **Sincronizza**.
 
 Cosa arriva da Nyxa:
@@ -117,6 +122,13 @@ oppure si accendono i solleciti automatici delle fatture in *Impostazioni → So
 
 **Mailing list**: iscritti, consensi e disiscrizioni restano su Nyxa. Da Nautilus si scrivono le mail, si manda una prova e
 (solo l'amministratore) si invia a tutti gli iscritti.
+
+**Piattaforma**. Nautilus inoltra a Nyxa solo un elenco chiuso di operazioni (`server/lib/piattaforma.js`), con i campi ammessi
+e il ruolo che serve in Nautilus; ogni modifica finisce nel registro con il nome di chi l'ha fatta. Solo l'amministratore lancia
+campagne di phishing, importa l'elenco delle persone (che vale come elenco completo: chi non c'è viene messo in uscita),
+sospende e riattiva, crea rivenditori. Restano apposta sul pannello di Nyxa: eliminazioni definitive (che il token non può fare),
+listini, configurazione, clip, sviluppo ed esploratore del database. I mesi chiusi si fatturano da qui: la fattura nasce su Nyxa
+e arriva subito in Nautilus come bozza da emettere.
 
 Le funzioni di Nautilus che parlano con Nyxa richiedono la versione di Nyxa con le API del gestionale
 (`/billing/ledger`, `/billing/subscribers`, solleciti).

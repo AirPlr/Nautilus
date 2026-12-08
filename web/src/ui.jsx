@@ -109,7 +109,7 @@ export function Tabs({ voci, valore, onChange }) {
   return (
     <div className="tabs" role="tablist">
       {voci.map(([k, t, n]) => (
-        <button key={k} role="tab" aria-selected={valore === k} className={valore === k ? 'on' : ''} onClick={() => onChange(k)}>
+        <button type="button" key={k} role="tab" aria-selected={valore === k} className={valore === k ? 'on' : ''} onClick={() => onChange(k)}>
           {t}{n != null && <span className="conta">{n}</span>}
         </button>
       ))}

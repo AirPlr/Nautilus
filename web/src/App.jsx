@@ -23,13 +23,14 @@ import Cassa from './pages/Cassa.jsx';
 import Solleciti from './pages/Solleciti.jsx';
 import Assistenza from './pages/Assistenza.jsx';
 import Mailing from './pages/Mailing.jsx';
+import Piattaforma from './pages/Piattaforma.jsx';
 
 const NAV = [
   ['Lavoro', [
     ['/', 'Cruscotto', 'cruscotto'], ['/clienti', 'Clienti', 'clienti'], ['/agenda', 'Agenda', 'agenda', null, null, 'diretta'],
     ['/followup', 'Richiami', 'telefono', 'followup', null, 'diretta'], ['/trattative', 'Trattative', 'trattative', null, null, 'trattative'],
     ['/abbonamenti', 'Abbonamenti', 'ripeti', null, 'ufficio', 'online'], ['/assistenza', 'Assistenza', 'cuffie', 'assistenza', 'ufficio'],
-    ['/mailing', 'Mailing list', 'megafono', null, 'ufficio', 'online'],
+    ['/mailing', 'Mailing list', 'megafono', null, 'ufficio', 'online'], ['/piattaforma', 'Piattaforma', 'scudo', null, 'ufficio'],
   ]],
   ['Fatturazione', [
     ['/documenti', 'Documenti', 'documenti', null, 'ufficio'], ['/ricezione', 'Ricezione e SdI', 'ricevute', 'ricezione', 'ufficio'], ['/scadenzario', 'Scadenzario', 'scadenze', null, 'ufficio'],
@@ -47,7 +48,7 @@ function leggiHash() {
 }
 
 function Pagina({ rotta }) {
-  const [a, b] = rotta.parti;
+  const [a, b, c] = rotta.parti;
   switch (a) {
     case undefined: return <Cruscotto />;
     case 'clienti': return b ? <SchedaCliente id={Number(b)} key={b} /> : <Clienti query={rotta.query} />;
@@ -64,6 +65,7 @@ function Pagina({ rotta }) {
     case 'solleciti': return <Solleciti />;
     case 'assistenza': return <Assistenza id={b ? Number(b) : null} query={rotta.query} />;
     case 'mailing': return <Mailing />;
+    case 'piattaforma': return <Piattaforma sezione={b || ''} id={c} query={rotta.query} key={`${b || ''}/${c || ''}`} />;
     case 'impostazioni': return <Impostazioni sezione={b} />;
     default: return <div className="vuoto"><b>Pagina non trovata</b><a href="#/">Torna al cruscotto</a></div>;
   }

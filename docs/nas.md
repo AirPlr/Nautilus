@@ -17,8 +17,10 @@ Schema:
 Nautilus entra nel pannello admin di Nyxa con un **token di accesso di lunga durata**, non con email, password e 2FA.
 
 1. Un amministratore di Nyxa crea un profilo admin dedicato, per esempio «Nautilus ufficio», con un ruolo che ha solo:
-   `companies.view`, `billing.view`, `billing.manage`, `support.manage`, `campaigns.manage`.
-   (Il token non può avere permessi che il suo profilo non ha.)
+   `companies.view`, `billing.view`, `billing.manage`, `support.manage`, `campaigns.manage` e, per la pagina *Piattaforma*,
+   `companies.manage`, `employees.manage`, `breaches.manage`, `privateUsers.manage`, `promo.manage`, `metrics.view`
+   (più `settings.manage` se da Nautilus si gestiscono gli indirizzi esclusi dagli invii).
+   Il token non può avere permessi che il suo profilo non ha, e non può mai eliminare definitivamente: per quello si entra in Nyxa.
 2. Si entra in NYXA Admin (`https://www.nyxa.it/admin`) con quel profilo e, se Nyxa richiede la verifica in due passaggi,
    si registra l'authenticator: finché il profilo non l'ha attivata, anche le chiamate col token vengono rifiutate.
    Poi *Profilo → Token di accesso → Nuovo*:

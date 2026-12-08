@@ -32,6 +32,8 @@ function elenco(f = {}, utente = null) {
   }
   if (f.stato && STATI.includes(f.stato)) { where.push('c.stato = @stato'); p.stato = f.stato; }
   if (f.tipo) { where.push('c.tipo = @tipo'); p.tipo = f.tipo; }
+  if (f.nyxa_id) { where.push('c.nyxa_id = @nyxa'); p.nyxa = String(f.nyxa_id); }
+  if (f.nyxa) where.push("c.nyxa_id IS NOT NULL AND c.nyxa_id <> ''");
   if (f.consulente_id) { where.push('c.consulente_id = @cons'); p.cons = Number(f.consulente_id); }
   if (f.tag) { where.push("(',' || c.tag || ',') LIKE @tag"); p.tag = `%,${String(f.tag).trim()},%`; }
   if (f.da_ricontattare) where.push("c.prossima_azione_il IS NOT NULL AND c.prossima_azione_il <= date('now')");

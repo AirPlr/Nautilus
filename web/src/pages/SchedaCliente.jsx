@@ -2,6 +2,8 @@
 // abbonamento e pagamenti online, ticket di assistenza, solleciti, referenti.
 import React, { useState } from 'react';
 import Icona from '../icone.jsx';
+import AziendaNyxa from './AziendaNyxa.jsx';
+import PrivatoNyxa from './PrivatoNyxa.jsx';
 import { Avviso, Badge, BadgeDa, Btn, Campo, Caricamento, Card, Input, Area, Modale, Scelta, SceltaCliente, Tabs, Vuoto, useApp, useAzione, useConferma, useDati, vai } from '../ui.jsx';
 import { del, post, put } from '../api.js';
 import { FASI, STATI_APP, STATI_CLIENTE, STATI_DOC, STATI_SDI, TIPI_CLIENTE, TIPI_DOC, data, dataOra, euro, iniziali, numeroDoc, relativo, MODALITA } from '../formato.js';
@@ -85,11 +87,13 @@ export default function SchedaCliente({ id }) {
               ...(staff && (c.abbonamenti?.length || c.pagamenti_online?.length) ? [['abbonamento', 'Abbonamento', c.pagamenti_online?.length || null]] : []),
               ...(staff ? [['ticket', 'Assistenza', c.ticket?.filter((t) => !['risolto', 'chiuso'].includes(t.stato)).length || null]] : []),
               ...(staff && c.solleciti?.length ? [['solleciti', 'Solleciti', c.solleciti.length]] : []),
+              ...(staff && c.nyxa_id ? [['piattaforma', 'Piattaforma']] : []),
               ['referenti', 'Referenti', c.referenti.length],
             ]} />
           </div>
           <div className="card-body">
             {tab === 'diario' && <Diario c={c} ricarica={ricarica} />}
+            {tab === 'piattaforma' && (String(c.nyxa_id).startsWith('u:') ? <PrivatoNyxa uid={String(c.nyxa_id).slice(2)} email={c.email} /> : <AziendaNyxa cid={c.nyxa_id} />)}
             {tab === 'appuntamenti' && (c.appuntamenti.length === 0 ? <Vuoto icona="agenda">Nessun appuntamento.</Vuoto> : (
               <table className="tabella"><thead><tr><th>Data</th><th>Tipologia</th><th>Consulenti</th><th>Stato</th><th className="num">Venduto</th></tr></thead><tbody>
                 {c.appuntamenti.map((a) => (
