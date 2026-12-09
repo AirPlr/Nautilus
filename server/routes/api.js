@@ -91,7 +91,12 @@ r.get('/clienti/:id', tutti, (req, res) => {
   c.ticket = db.all("SELECT id, numero, oggetto, stato, priorita, categoria, creato_il, prima_risposta_il, scade_il FROM ticket WHERE cliente_id = ? ORDER BY stato IN ('risolto','chiuso'), creato_il DESC LIMIT 50", c.id);
   res.json(c);
 });
-r.put('/clienti/:id', tutti, (req, res) => res.json(clienti.modifica(id(req), req.body || {}, req.utente)));
+r.put('/clienti/:id', tutti, (req, res) => {
+  const out = clienti.modifica(id(req), req.body || {}, req.utente);
+  // Azienda arrivata da Nyxa: i dati fiscali completati qui tornano a Nyxa (se non riesce, ci riprova la sincronizzazione).
+  if (out.cliente?.nyxa_id) nyxa.rimandaDatiFiscali(out.cliente.id).catch((e) => db.log('nyxa', `Dati fiscali di ${out.cliente.ragione_sociale || out.cliente.codice} non inviati a Nyxa (${e.message}): riprova la sincronizzazione`, 'avviso'));
+  res.json(out);
+});
 r.delete('/clienti/:id', ufficio, (req, res) => { clienti.elimina(id(req)); res.json({ ok: true }); });
 r.post('/clienti/:id/unisci', ufficio, (req, res) => res.json(clienti.unisci(id(req), Number(req.body?.da_id), req.utente)));
 r.post('/clienti/:id/attivita', tutti, (req, res) => { clienti.scheda(id(req), req.utente); res.status(201).json(clienti.aggiungiAttivita(id(req), req.body || {}, req.utente)); });
@@ -377,6 +382,17 @@ r.get('/cartelle/verifica', ufficio, (req, res) => {
 });
 
 // Connettore Nyxa
+// ── Banca: movimenti di Revolut Business e abbinamento alle fatture (lib/revolut.js, lib/banca.js) ──
+r.get('/banca/revolut', ufficio, (req, res) => res.json(require('../lib/revolut').pubblica()));
+r.put('/banca/revolut', admin, (req, res) => res.json(require('../lib/revolut').salvaConfig(req.body || {})));
+r.post('/banca/revolut/prova', admin, async (req, res) => res.json(await require('../lib/revolut').prova()));
+r.get('/banca/movimenti', ufficio, (req, res) => res.json(require('../lib/banca').elenco(req.query)));
+r.post('/banca/sincronizza', ufficio, async (req, res) => res.json(await require('../lib/banca').sincronizza()));
+r.post('/banca/riabbina', ufficio, (req, res) => res.json(require('../lib/banca').abbinaAperti({ automatico: require('../lib/revolut').config().abbina_automatico !== false })));
+r.post('/banca/movimenti/:id/conferma', ufficio, (req, res) => res.json(require('../lib/banca').conferma(id(req), req.body || {}, req.utente)));
+r.post('/banca/movimenti/:id/annulla', ufficio, (req, res) => res.json(require('../lib/banca').annulla(id(req))));
+r.post('/banca/movimenti/:id/ignora', ufficio, (req, res) => res.json(require('../lib/banca').ignora(id(req), req.body?.ignorato !== false)));
+
 r.get('/nyxa', ufficio, (req, res) => res.json(nyxa.pubblica()));
 r.put('/nyxa', admin, (req, res) => res.json(nyxa.salvaConfig(req.body || {})));
 r.post('/nyxa/prova', admin, async (req, res) => res.json(await nyxa.prova()));
@@ -385,13 +401,15 @@ r.post('/nyxa/sincronizza', ufficio, async (req, res) => res.json(await nyxa.sin
 // ── Abbonamenti dei privati e pagamenti online (da Nyxa) ──────────────────────────
 const NOME_C = `CASE WHEN c.tipo = 'privato' AND (c.nome <> '' OR c.cognome <> '') THEN trim(c.cognome || ' ' || c.nome) ELSE c.ragione_sociale END`;
 r.get('/abbonamenti', ufficio, (req, res) => {
-  const p = { stato: req.query.stato || null, q: req.query.q ? `%${req.query.q}%` : null, piano: req.query.piano || null };
-  const filtroStato = { attivi: "a.stato = 'active'", sospesi: "a.stato IN ('past_due','pending_payment')", disdetta: "a.stato = 'active' AND a.rinnovo_auto = 0", chiusi: "a.stato IN ('cancelled','left','suspended','paused')" }[p.stato] || '1';
+  const p = { stato: req.query.stato || null, q: req.query.q ? `%${req.query.q}%` : null, piano: req.query.piano || null, tipo: ['privato', 'azienda'].includes(req.query.tipo) ? req.query.tipo : null };
+  const filtroStato = { attivi: "a.stato = 'active'", sospesi: "a.stato IN ('past_due','pending_payment')", disdetta: "a.stato = 'active' AND a.rinnovo_auto = 0", chiusi: "a.stato IN ('cancelled','left','suspended','paused')",
+    termine: "a.tipo = 'azienda' AND a.stato = 'active' AND a.rinnovo_auto = 1 AND a.termine_disdetta IS NOT NULL AND substr(a.termine_disdetta, 1, 10) BETWEEN date('now') AND date('now', '+90 days')" }[p.stato] || '1';
   res.json({
     abbonamenti: db.all(`SELECT a.*, ${NOME_C} AS cliente_nome, c.email, c.codice_fiscale, c.cellulare,
         (SELECT COALESCE(SUM(importo),0) FROM pagamenti_online x WHERE x.cliente_id = a.cliente_id AND x.stato = 'paid') AS pagato_totale
       FROM abbonamenti a JOIN clienti c ON c.id = a.cliente_id
-      WHERE ${filtroStato} AND (@piano IS NULL OR a.piano = @piano) AND (@q IS NULL OR c.nome LIKE @q OR c.cognome LIKE @q OR c.email LIKE @q OR c.codice_fiscale LIKE @q)
+      WHERE ${filtroStato} AND (@piano IS NULL OR a.piano = @piano) AND (@tipo IS NULL OR a.tipo = @tipo)
+        AND (@q IS NULL OR c.nome LIKE @q OR c.cognome LIKE @q OR c.ragione_sociale LIKE @q OR c.email LIKE @q OR c.codice_fiscale LIKE @q OR c.partita_iva LIKE @q)
       ORDER BY a.stato = 'past_due' DESC, a.stato = 'pending_payment' DESC, a.prossimo_rinnovo LIMIT 5000`, [p]),
     kpi: cassa.kpiAbbonamenti(),
   });

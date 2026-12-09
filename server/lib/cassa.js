@@ -1,5 +1,6 @@
 // Cassa: quanto entra e quanto esce, ora e nelle prossime settimane.
-// Entrate previste = scadenze aperte delle fatture + rinnovi degli abbonamenti dei privati (con il rinnovo automatico acceso);
+// Entrate previste = scadenze aperte delle fatture + rinnovi degli abbonamenti dei privati (con il rinnovo automatico acceso)
+// e dei contratti delle aziende alla scadenza, se non disdetti (rinnovo tacito, Termini C.5);
 // uscite previste = scadenze aperte delle fatture dei fornitori. Il saldo di partenza è quello inserito a mano
 // (Cassa → «Saldo in banca»), finché il conto non è collegato.
 // Incassato = scadenze delle fatture segnate pagate + pagamenti online di Nyxa che non corrispondono a una fattura di Nautilus
@@ -12,21 +13,30 @@ const giorno = (s) => new Date(`${String(s).slice(0, 10)}T12:00:00`);
 const piuGiorni = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const piuMesi = (d, n) => { const x = new Date(d); x.setMonth(x.getMonth() + n); return x; };
 const lunedi = (d) => { const x = new Date(d); x.setHours(12, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
-const mensile = (a) => (a.periodo === 'annual' ? a.prezzo / 12 : a.prezzo);
+// Quota mensile: i contratti delle aziende si pagano in anticipo per 1, 2 o 3 anni (C.4), si spalmano sui mesi.
+const mensile = (a) => (a.tipo === 'azienda' ? a.prezzo / (12 * (a.anni || 1)) : a.periodo === 'annual' ? a.prezzo / 12 : a.prezzo);
+const MENSILE_SQL = "CASE WHEN tipo = 'azienda' THEN prezzo / (12.0 * COALESCE(anni, 1)) WHEN periodo = 'annual' THEN prezzo / 12.0 ELSE prezzo END";
 
 function kpiAbbonamenti() {
   const attivi = db.all("SELECT * FROM abbonamenti WHERE stato = 'active' AND pagante = 1");
   const mrr = r2(attivi.filter((a) => a.rinnovo_auto).reduce((t, a) => t + mensile(a), 0));
   const sospesi = db.all("SELECT * FROM abbonamenti WHERE stato IN ('past_due','pending_payment')");
   const n = (sql) => db.get(sql).n;
-  const perPiano = db.all(`SELECT piano, periodo, COUNT(*) AS abbonati, ROUND(SUM(CASE WHEN periodo = 'annual' THEN prezzo / 12.0 ELSE prezzo END), 2) AS mrr
-    FROM abbonamenti WHERE stato = 'active' AND pagante = 1 GROUP BY piano, periodo ORDER BY mrr DESC`);
+  const perPiano = db.all(`SELECT tipo, piano, periodo, COUNT(*) AS abbonati, ROUND(SUM(${MENSILE_SQL}), 2) AS mrr
+    FROM abbonamenti WHERE stato = 'active' AND pagante = 1 GROUP BY tipo, piano, periodo ORDER BY mrr DESC`);
+  const tra90 = new Date(Date.now() + 90 * 864e5).toISOString().slice(0, 10);
+  const termini = db.all("SELECT * FROM abbonamenti WHERE tipo = 'azienda' AND stato = 'active' AND rinnovo_auto = 1 AND termine_disdetta IS NOT NULL AND substr(termine_disdetta, 1, 10) BETWEEN date('now') AND ?", tra90);
   return {
     mrr, arr: r2(mrr * 12), attivi: attivi.length, in_disdetta: attivi.filter((a) => !a.rinnovo_auto).length,
     in_sospeso: sospesi.length, in_sospeso_importo: r2(sospesi.reduce((t, a) => t + a.prezzo, 0)),
     nuovi_30gg: n("SELECT COUNT(*) AS n FROM abbonamenti WHERE iniziato_il >= date('now','-30 days') AND pagante = 1"),
     disdetti_30gg: n("SELECT COUNT(*) AS n FROM abbonamenti WHERE disdetto_il >= date('now','-30 days')"),
     arpu: attivi.length ? r2(mrr / attivi.length) : 0, per_piano: perPiano,
+    mrr_privati: r2(attivi.filter((a) => a.rinnovo_auto && a.tipo !== 'azienda').reduce((t, a) => t + mensile(a), 0)),
+    mrr_aziende: r2(attivi.filter((a) => a.rinnovo_auto && a.tipo === 'azienda').reduce((t, a) => t + mensile(a), 0)),
+    contratti_aziende: attivi.filter((a) => a.tipo === 'azienda').length,
+    // Termine di disdetta (6 mesi prima della scadenza, C.5) nei prossimi 90 giorni: NYXA non avvisa il cliente, lo sappiamo noi.
+    termini_disdetta_vicini: termini.length,
   };
 }
 
@@ -38,7 +48,7 @@ function rinnoviPrevisti(fino) {
     const importo = a.prossimo_importo || a.prezzo;
     for (let i = 0; d <= fino && i < 60; i++) {
       out.push({ data: iso(d), importo: i === 0 ? importo : a.prezzo, abbonamento_id: a.id });
-      if (a.periodo === 'annual') break;
+      if (a.periodo === 'annual' || a.tipo === 'azienda') break;
       d = piuMesi(d, 1);
     }
   }

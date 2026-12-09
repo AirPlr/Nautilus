@@ -85,7 +85,7 @@ function DaSollecitare() {
                 <td><a href={`#/documenti/${f.documento_id}`}>n. {f.numero}{f.sezionale ? '/' + f.sezionale : ''}</a><div className="tiny muted">del {data(f.data)}</div></td>
                 <td className="nowrap">{data(f.scaduta_il)}<div className="tiny" style={{ color: f.giorni_ritardo > 30 ? 'var(--red)' : 'var(--amber)' }}>{f.giorni_ritardo} giorni</div></td>
                 <td className="num"><b>{euro(f.residuo)}</b></td>
-                <td>{f.via_nyxa ? <Badge c="acqua">Nyxa</Badge> : f.email ? <Badge c="blu">Email</Badge> : <Badge c="grigio">Telefono</Badge>}</td>
+                <td>{f.via_nyxa ? <Badge c="acqua" title={f.sollecitato_da_nyxa ? 'Nyxa manda da sola i solleciti al 5°, 10° e 15° giorno: quelli automatici di Nautilus la saltano. Da qui puoi mandarne uno in più a mano.' : undefined}>{f.sollecitato_da_nyxa ? 'Nyxa, in automatico' : 'Nyxa'}</Badge> : f.email ? <Badge c="blu">Email</Badge> : <Badge c="grigio">Telefono</Badge>}</td>
                 <td className="small">{f.solleciti ? <>{f.solleciti} · {relativo(f.ultimo_sollecito_il)}</> : <span className="faint">nessuno</span>}</td>
                 <td className="right"><Btn sm icona="campana" onClick={() => setVoce(f)}>Sollecita</Btn></td>
               </tr>

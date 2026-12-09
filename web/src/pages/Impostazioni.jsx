@@ -9,7 +9,7 @@ import { SceltaCanali } from './Accesso.jsx';
 
 const SEZIONI = [
   ['azienda', 'Azienda', 'impostazioni'], ['vendite', 'Modello di vendita', 'stella'], ['documenti', 'Documenti e numerazione', 'documenti'],
-  ['iva', 'IVA e pagamenti', 'euro'], ['articoli', 'Listino', 'nota'], ['easyfatt', 'Danea Easyfatt', 'cartella'], ['nyxa', 'Connettore Nyxa', 'collega'],
+  ['iva', 'IVA e pagamenti', 'euro'], ['articoli', 'Listino', 'nota'], ['easyfatt', 'Danea Easyfatt', 'cartella'], ['nyxa', 'Connettore Nyxa', 'collega'], ['banca', 'Banca (Revolut)', 'banca'],
   ['email', 'Posta in uscita', 'posta', 'admin'], ['solleciti', 'Solleciti di pagamento', 'campana'], ['assistenza', 'Assistenza', 'cuffie'],
   ['appuntamenti', 'Appuntamenti e richiami', 'agenda', null, 'diretta'],
   ['utenti', 'Utenti', 'clienti', 'admin'], ['manutenzione', 'Backup e importazioni', 'scudo', 'admin'], ['registro', 'Registro attività', 'info'],
@@ -18,7 +18,7 @@ const SEZIONI = [
 export default function Impostazioni({ sezione = 'azienda' }) {
   const { admin, ha } = useApp();
   const voci = SEZIONI.filter(([, , , ruolo, canale]) => (!ruolo || admin) && (!canale || ha(canale)));
-  const Corpo = { azienda: Azienda, vendite: Vendite, documenti: Documenti, iva: Iva, articoli: Articoli, easyfatt: Easyfatt, nyxa: Nyxa, email: Email, solleciti: Solleciti, assistenza: AssistenzaImp, appuntamenti: Appuntamenti, utenti: Utenti, manutenzione: Manutenzione, registro: Registro }[sezione] || Azienda;
+  const Corpo = { azienda: Azienda, vendite: Vendite, documenti: Documenti, iva: Iva, articoli: Articoli, easyfatt: Easyfatt, nyxa: Nyxa, banca: Banca, email: Email, solleciti: Solleciti, assistenza: AssistenzaImp, appuntamenti: Appuntamenti, utenti: Utenti, manutenzione: Manutenzione, registro: Registro }[sezione] || Azienda;
   return (
     <>
       <Testata titolo="Impostazioni" />
@@ -115,6 +115,11 @@ function Documenti() {
         <div className="col">
           <Spunta label="Aggiungi da solo il bollo virtuale da 2 € sulle fatture con importi esenti (N1–N4) oltre 77,47 €" checked={v.bollo_automatico} onChange={(x) => setV({ ...v, bollo_automatico: x })} />
           <Spunta label="Addebita il bollo al cliente (riga in fattura)" checked={v.bollo_addebita_cliente} onChange={(x) => setV({ ...v, bollo_addebita_cliente: x })} />
+        </div>
+      </Card>
+      <Card titolo="Pagamento" icona="euro">
+        <div className="col">
+          <Spunta label="QR di pagamento sulle fatture con bonifico: il cliente lo inquadra con l'app della banca e trova IBAN, importo e causale (serve l'IBAN in Impostazioni → Azienda)" checked={v.qr_pagamento !== false} onChange={(x) => setV({ ...v, qr_pagamento: x })} />
         </div>
       </Card>
       <Card titolo="Testi predefiniti" icona="nota">
@@ -282,6 +287,55 @@ function Easyfatt() {
   );
 }
 
+function Banca() {
+  const { admin } = useApp();
+  const { dati, ricarica } = useDati('/banca/revolut');
+  const [v, setV] = useState(null);
+  const [chiave, setChiave] = useState('');
+  const [pem, setPem] = useState('');
+  const [prova, setProva] = useState(null);
+  const [esegui, occupato] = useAzione();
+  useEffect(() => { if (dati) setV(dati); }, [dati]);
+  if (!v) return <Caricamento />;
+  const set = (k, x) => setV({ ...v, [k]: x });
+  const salva = async () => {
+    await esegui(() => put('/banca/revolut', { attivo: !!v.attivo, ambiente: v.ambiente || 'production', conto_id: v.conto_id || '', sync_automatico_minuti: v.sync_automatico_minuti || 0, abbina_automatico: v.abbina_automatico !== false, giorni_iniziali: v.giorni_iniziali || 60, chiave: chiave || undefined, chiave_privata: pem || undefined }), 'Collegamento salvato');
+    setChiave(''); setPem(''); ricarica();
+  };
+  const verifica = async () => { setProva(null); try { setProva(await post('/banca/revolut/prova')); } catch (e) { setProva({ ok: false, errore: e.message }); } };
+  return (
+    <>
+      <Card titolo="Conto Revolut Business" icona="banca" azioni={<Badge c={v.attivo ? 'verde' : 'grigio'}>{v.attivo ? 'Attivo' : 'Spento'}</Badge>}>
+        <p className="muted small" style={{ marginTop: 0 }}>Nautilus legge i bonifici in arrivo sul conto e li abbina alle fatture aperte: da solo quando numero della fattura in causale (o chi paga) e importo tornano, altrimenti te li propone in <a href="#/banca">Banca</a>. Solo lettura: Nautilus non può muovere denaro.</p>
+        <div className="form-grid">
+          <div className="c12"><Spunta label="Collegamento attivo" checked={!!v.attivo} onChange={(x) => set('attivo', x)} disabled={!admin} /></div>
+          <Campo label="Chiave API" className="c12" hint={v.chiave_impostata ? 'Già salvata (cifrata). Scrivine una nuova solo per sostituirla.' : 'developer.revolut.com → API keys → New, con Accounts → Transactions: Read e nient\'altro.'}>
+            <Input type="password" value={chiave} onChange={(e) => setChiave(e.target.value)} placeholder={v.chiave_impostata ? '•••••••••••• salvata' : 'chiave API'} autoComplete="off" disabled={!admin} />
+          </Campo>
+          <Campo label="Ambiente" className="c6"><Scelta opzioni={[['production', 'Conto vero'], ['sandbox', 'Sandbox (prove)']]} value={v.ambiente || 'production'} onChange={(e) => set('ambiente', e.target.value)} disabled={!admin} /></Campo>
+          <Campo label="ID del conto (facoltativo)" className="c6" hint="Solo i bonifici su questo conto"><Input value={v.conto_id || ''} onChange={(e) => set('conto_id', e.target.value)} className="mono" disabled={!admin} /></Campo>
+          <Campo label="Chiave privata di firma (Ed25519, facoltativa)" className="c12" hint={v.firma_impostata ? 'Già salvata (cifrata): le richieste partono firmate. Incolla un nuovo private.pem solo per sostituirla.' : 'Se alla chiave API hai aggiunto una chiave di firma: incolla qui il file private.pem (la pubblica va nella console di Revolut).'}>
+            <Area rows={3} value={pem} onChange={(e) => setPem(e.target.value)} placeholder={v.firma_impostata ? '-----BEGIN PRIVATE KEY----- salvata' : '-----BEGIN PRIVATE KEY-----'} className="mono" disabled={!admin} />
+          </Campo>
+          <div className="sezione-form">Abbinamento</div>
+          <div className="c12 col">
+            <Spunta label="Abbina da solo i bonifici sicuri (un'unica fattura con importo giusto e numero in causale o ordinante uguale al cliente)" checked={v.abbina_automatico !== false} onChange={(x) => set('abbina_automatico', x)} disabled={!admin} />
+          </div>
+          <Campo label="Lettura automatica" className="c4"><Scelta opzioni={[[0, 'Solo a mano'], [15, 'Ogni 15 minuti'], [60, 'Ogni ora'], [360, 'Ogni 6 ore']]} value={v.sync_automatico_minuti || 0} onChange={(e) => set('sync_automatico_minuti', Number(e.target.value))} disabled={!admin} /></Campo>
+          <Campo label="Alla prima lettura, giorni indietro" className="c4"><Input type="number" min="1" max="365" value={v.giorni_iniziali || 60} onChange={(e) => set('giorni_iniziali', Number(e.target.value))} disabled={!admin} /></Campo>
+          <div className="c4" style={{ alignSelf: 'end' }}><span className="small muted">Ultima lettura: {v.ultima_sincronizzazione ? dataOra(v.ultima_sincronizzazione) : 'mai'}</span></div>
+        </div>
+        {prova && <div className="mt">{prova.ok ? <Avviso tipo="verde">Chiave valida: Nautilus legge i movimenti{prova.ultimo_movimento ? ` (ultimo del ${dataOra(prova.ultimo_movimento)})` : ''}.</Avviso> : <Avviso tipo="rosso">{prova.errore}</Avviso>}</div>}
+      </Card>
+      <div className="row">
+        <div className="grow" />
+        {admin && <Btn onClick={verifica} icona="collega" disabled={!v.chiave_impostata}>Prova la chiave</Btn>}
+        {admin && <Btn v="primario" icona="ok" onClick={salva} disabled={occupato}>Salva</Btn>}
+      </div>
+    </>
+  );
+}
+
 function Nyxa() {
   const { admin, toast, ha } = useApp();
   const { dati, ricarica } = useDati('/nyxa');
@@ -315,9 +369,12 @@ function Nyxa() {
             <Spunta label="Importa i pagamenti online (Revolut Pay) nel registro" checked={v.importa_pagamenti !== false} onChange={(x) => set('importa_pagamenti', x)} disabled={!admin} />
             <Spunta label="Quando una fattura è pagata online su Nyxa, segnala incassata anche qui" checked={v.incassa_da_nyxa !== false} onChange={(x) => set('incassa_da_nyxa', x)} disabled={!admin} />
             <Spunta label="Quando una fattura è incassata in Nautilus, segnala pagata anche in Nyxa" checked={!!v.segna_pagate} onChange={(x) => set('segna_pagate', x)} disabled={!admin} />
-            <Spunta label="Importa le richieste di assistenza come ticket" checked={v.importa_ticket !== false} onChange={(x) => set('importa_ticket', x)} disabled={!admin} />
+            <Spunta label="Rimanda a Nyxa P.IVA, indirizzo, codice destinatario e PEC completati qui" checked={v.rimanda_dati_fiscali !== false} onChange={(x) => set('rimanda_dati_fiscali', x)} disabled={!admin} />
+<Spunta label="Importa i contratti delle aziende tra gli abbonamenti (ricavo ricorrente, cassa, termini di disdetta)" checked={v.importa_contratti !== false} onChange={(x) => set('importa_contratti', x)} disabled={!admin} />
+                        <Spunta label="Importa le richieste di assistenza come ticket" checked={v.importa_ticket !== false} onChange={(x) => set('importa_ticket', x)} disabled={!admin} />
             <Spunta label="Gli importi di Nyxa sono IVA inclusa (Nautilus scorpora l'IVA)" checked={!!v.importi_iva_inclusa} onChange={(x) => set('importi_iva_inclusa', x)} disabled={!admin} />
           </div>
+          <Campo label="Privati cancellati su Nyxa: riduci i dati dopo (giorni)" className="c4" hint="Restano nome, codice fiscale e indirizzo per i documenti fiscali; contatti, note e referenti si cancellano. 0 = mai."><Input type="number" min="0" max="3650" value={v.riduci_dati_dopo_giorni ?? 30} onChange={(e) => set('riduci_dati_dopo_giorni', Number(e.target.value))} disabled={!admin} /></Campo>
           <Campo label="Aliquota IVA delle fatture importate %" className="c4"><Input type="number" value={v.aliquota_perc ?? 22} onChange={(e) => set('aliquota_perc', Number(e.target.value))} disabled={!admin} /></Campo>
           <Campo label="Sincronizzazione automatica" className="c4"><Scelta opzioni={[[0, 'Solo a mano'], [15, 'Ogni 15 minuti'], [60, 'Ogni ora'], [360, 'Ogni 6 ore']]} value={v.sync_automatico_minuti || 0} onChange={(e) => set('sync_automatico_minuti', Number(e.target.value))} disabled={!admin} /></Campo>
           <div className="c4" style={{ alignSelf: 'end' }}><span className="small muted">Ultima: {v.ultimo_sync ? dataOra(v.ultimo_sync) : 'mai'}</span></div>
@@ -327,7 +384,7 @@ function Nyxa() {
           {' '}<code>billing.manage</code> per i solleciti e per segnare le pagate · <code>support.manage</code> per l'assistenza · <code>campaigns.manage</code> per la mailing list.
         </div>
         {prova && <div className="mt">{prova.ok ? <Avviso tipo="verde">Collegato come <b>{prova.profilo}</b>.{prova.permessi?.length ? ` Permessi: ${prova.permessi.join(', ')}.` : ''}</Avviso> : <Avviso tipo="rosso">{prova.errore}</Avviso>}</div>}
-        {esito && <div className="mt"><Avviso tipo={esito.errori?.length ? 'ambra' : 'verde'}>Aziende lette {esito.aziende.lette}: {esito.aziende.nuove} nuove, {esito.aziende.aggiornate} aggiornate · fatture lette {esito.fatture.lette}, importate {esito.fatture.importate}{esito.privati ? ` · privati ${esito.privati.nuovi} nuovi, ${esito.privati.aggiornati} aggiornati` : ''}{esito.pagamenti ? ` · pagamenti nuovi ${esito.pagamenti.nuovi}` : ''}{esito.incassate ? ` · ${esito.incassate} fatture incassate` : ''}{esito.ticket ? ` · ticket nuovi ${esito.ticket.nuovi}` : ''}{esito.pagate ? ` · ${esito.pagate} segnate pagate in Nyxa` : ''}{esito.errori?.length > 0 && <div className="small">{esito.errori.join(' · ')}</div>}</Avviso></div>}
+        {esito && <div className="mt"><Avviso tipo={esito.errori?.length ? 'ambra' : 'verde'}>Aziende lette {esito.aziende.lette}: {esito.aziende.nuove} nuove, {esito.aziende.aggiornate} aggiornate · fatture lette {esito.fatture.lette}, importate {esito.fatture.importate}{esito.privati ? ` · privati ${esito.privati.nuovi} nuovi, ${esito.privati.aggiornati} aggiornati` : ''}{esito.pagamenti ? ` · pagamenti nuovi ${esito.pagamenti.nuovi}` : ''}{esito.incassate ? ` · ${esito.incassate} fatture incassate` : ''}{esito.ticket ? ` · ticket nuovi ${esito.ticket.nuovi}` : ''}{esito.pagate ? ` · ${esito.pagate} segnate pagate in Nyxa` : ''}{esito.dati_fiscali ? ` · dati fiscali di ${esito.dati_fiscali} aziende inviati a Nyxa` : ''}{esito.contratti ? ` · contratti aziende ${esito.contratti.aggiornati}` : ''}{esito.privati?.cancellati ? ` · ${esito.privati.cancellati} privati cancellati su Nyxa` : ''}{esito.privati?.dati_ridotti ? ` · dati ridotti per ${esito.privati.dati_ridotti}` : ''}{esito.errori?.length > 0 && <div className="small">{esito.errori.join(' · ')}</div>}</Avviso></div>}
       </Card>
       <div className="row">
         <div className="grow" />

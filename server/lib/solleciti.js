@@ -18,7 +18,7 @@ const NOME = `CASE WHEN c.tipo = 'privato' AND (c.nome <> '' OR c.cognome <> '')
 
 /** Fatture con scadenze superate e non pagate, più gli abbonamenti dei privati in sospeso. */
 function daSollecitare() {
-  const fatture = db.all(`SELECT d.id AS documento_id, d.numero, d.sezionale, d.anno, d.data, d.totale, d.nyxa_ref IS NOT NULL AS via_nyxa, d.cliente_id,
+  const fatture = db.all(`SELECT d.id AS documento_id, d.numero, d.sezionale, d.anno, d.data, d.totale, d.nyxa_ref IS NOT NULL AS via_nyxa, d.sollecitato_da_nyxa, d.cliente_id,
       ${NOME} AS cliente_nome, c.email, c.telefono, c.cellulare,
       MIN(s.data) AS scaduta_il, SUM(s.importo) AS residuo,
       (SELECT COUNT(*) FROM solleciti x WHERE x.documento_id = d.id) AS solleciti,
@@ -119,6 +119,8 @@ async function giroAutomatico({ fetchImpl, forza = false } = {}) {
     const soglia = soglie[fatti];
     if (soglia === undefined || f.giorni_ritardo < soglia) continue;
     if (!f.via_nyxa && (!c.via_email || !f.email)) { esito.saltati++; continue; }
+    // Nyxa la sollecita già da sola al 5°, 10° e 15° giorno (Termini C.6, D.9): niente solleciti automatici in più.
+    if (f.sollecitato_da_nyxa) { esito.saltati++; continue; }
     try { await sollecita({ documento_id: f.documento_id }, null, { automatico: true, fetchImpl }); esito.inviati++; }
     catch (e) { esito.errori.push(`Fattura n. ${f.numero}: ${e.message}`); }
   }

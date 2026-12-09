@@ -7,6 +7,9 @@ services:
     restart: unless-stopped
     ports:
       - "4780:4780"            # http://IP-DEL-NAS:4780 dai PC dell'ufficio
+      # Ricerca automatica dal programma Nautilus dei PC: il broadcast UDP non passa la rete interna di Docker.
+      # Per farla funzionare togliete «ports» e usate «network_mode: host»; altrimenti sui PC si scrive l'indirizzo del NAS.
+      - "4781:4781/udp"
     environment:
       TZ: Europe/Rome
     volumes:

@@ -21,6 +21,7 @@ import Impostazioni from './pages/Impostazioni.jsx';
 import Abbonamenti from './pages/Abbonamenti.jsx';
 import Cassa from './pages/Cassa.jsx';
 import Solleciti from './pages/Solleciti.jsx';
+import Banca from './pages/Banca.jsx';
 import Assistenza from './pages/Assistenza.jsx';
 import Mailing from './pages/Mailing.jsx';
 import Piattaforma from './pages/Piattaforma.jsx';
@@ -34,7 +35,7 @@ const NAV = [
   ]],
   ['Fatturazione', [
     ['/documenti', 'Documenti', 'documenti', null, 'ufficio'], ['/ricezione', 'Ricezione e SdI', 'ricevute', 'ricezione', 'ufficio'], ['/scadenzario', 'Scadenzario', 'scadenze', null, 'ufficio'],
-    ['/solleciti', 'Solleciti', 'campana', 'solleciti', 'ufficio'], ['/cassa', 'Cassa', 'cassa', null, 'ufficio'],
+    ['/solleciti', 'Solleciti', 'campana', 'solleciti', 'ufficio'], ['/banca', 'Banca', 'banca', 'banca', 'ufficio'], ['/cassa', 'Cassa', 'cassa', null, 'ufficio'],
   ]],
   ['Analisi', [
     ['/rete', 'Rete vendita', 'rete', null, null, 'diretta'], ['/report', 'Report', 'report'], ['/impostazioni', 'Impostazioni', 'impostazioni', null, 'ufficio'],
@@ -63,6 +64,7 @@ function Pagina({ rotta }) {
     case 'abbonamenti': return <Abbonamenti query={rotta.query} />;
     case 'cassa': return <Cassa />;
     case 'solleciti': return <Solleciti />;
+    case 'banca': return <Banca />;
     case 'assistenza': return <Assistenza id={b ? Number(b) : null} query={rotta.query} />;
     case 'mailing': return <Mailing />;
     case 'piattaforma': return <Piattaforma sezione={b || ''} id={c} query={rotta.query} key={`${b || ''}/${c || ''}`} />;
@@ -150,6 +152,7 @@ export default function App() {
       ricezione: (c.ricevute_da_registrare || 0) + (c.notifiche_da_abbinare || 0),
       assistenza: c.assistenza?.aperti || 0,
       solleciti: (c.solleciti?.fatture || 0) + (c.solleciti?.abbonamenti || 0),
+      banca: c.banca?.da_confermare || 0,
     })).catch(() => {});
   }, [utente, rotta.percorso]);
 

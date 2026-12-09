@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nautilus</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="scheda">
+    <div class="marchio">
+      <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="#0b2233"/><path d="M32 12a20 20 0 1 0 20 20c0-6-4.5-10.5-10-10.5S32 26 32 31.5a5.5 5.5 0 0 0 11 0" fill="none" stroke="#5fd4cf" stroke-width="5" stroke-linecap="round"/></svg>
+      <div><h1>Nautilus</h1><p>Collegati al gestionale dell'ufficio</p></div>
+    </div>
+
+    <section id="avvio" class="stato" hidden>
+      <span class="giro"></span><span id="avvio-testo">Collegamento…</span>
+    </section>
+
+    <section id="scelta" hidden>
+      <div id="avviso" class="avviso" hidden></div>
+      <div class="testa-lista">
+        <h2>In questa rete</h2>
+        <button id="cerca" class="btn">Cerca di nuovo</button>
+      </div>
+      <ul id="lista" class="lista" aria-live="polite"></ul>
+      <p id="vuota" class="muted" hidden>Nessun Nautilus trovato. Controlla che sul computer del gestionale Nautilus sia acceso e aperto alla rete, oppure scrivi l'indirizzo qui sotto.</p>
+
+      <form id="manuale" class="manuale">
+        <label for="indirizzo">Indirizzo del computer con Nautilus</label>
+        <div class="riga">
+          <input id="indirizzo" placeholder="es. 192.168.1.20 o nome-pc:4780" autocomplete="off" spellcheck="false">
+          <button class="btn primario" type="submit">Collega</button>
+        </div>
+      </form>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

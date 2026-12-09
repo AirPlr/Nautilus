@@ -7,9 +7,11 @@ Cosa fa:
 
 - **Clienti**: anagrafica completa con validazione di partita IVA, codice fiscale, codice destinatario e PEC, referenti, diario dei contatti, unione dei doppioni.
 - **Documenti**: fatture, note di credito, preventivi e proforma, con PDF, invio per email, incassi e scadenze.
+  Sulle fatture con bonifico il PDF porta il **QR di pagamento SEPA** (EPC): il cliente lo inquadra con l'app della banca e trova IBAN, importo e causale.
 - **Fatturazione elettronica**:
   - *invio*: genera l'XML FatturaPA 1.2.2 (validato) e passa i documenti a Easyfatt, che li firma e li manda allo SdI;
   - *ricezione*: importa fatture passive (XML e P7M) e ricevute SdI, abbinandole ai documenti emessi.
+- **Banca** (Revolut Business): legge i bonifici in arrivo e li abbina da solo alle fatture aperte quando importo e numero in causale (o chi paga) tornano; gli altri li propone da confermare con un clic.
 - **Scadenzario** di entrate e uscite, **report** di fatturato e vendite con esportazioni CSV.
 - **Cassa**: saldo in banca e previsione settimana per settimana di entrate (fatture e rinnovi degli abbonamenti) e uscite.
 - **Solleciti** di pagamento per aziende e privati: via Nyxa, per email con la fattura in PDF o registrando la telefonata; automatici ai giorni di ritardo scelti.
@@ -56,6 +58,30 @@ Variabili d'ambiente utili:
 | `NAUTILUS_DATA` | `./dati` | Cartella dei dati |
 | `NAUTILUS_APRI_BROWSER` | `1` | `0` per non aprire il browser all'avvio |
 
+## Dagli altri PC dell'ufficio: il programma Nautilus
+
+Sugli altri PC non serve il browser: c'è il programma **Nautilus** (cartella `client/`, scritto in Rust con Tauri)
+per Windows, macOS e Linux. Ha una finestra sua, trova da solo il server nella rete e lo riapre a ogni avvio.
+
+1. Sul computer del gestionale avviate Nautilus **aperto alla rete**: `NAUTILUS_HOST=0.0.0.0` (con Docker lo è già).
+   All'avvio scrive «Ricerca in rete attiva». Il firewall deve lasciar passare la porta TCP **4780** e la UDP **4781** (ricerca).
+   Con Docker la ricerca automatica funziona solo con `network_mode: host` (il broadcast non attraversa la rete di Docker): altrimenti sui PC si scrive l'indirizzo del NAS una volta, e il programma lo ricorda.
+2. Sugli altri PC installate il programma: si scarica dagli *Artifacts* dell'azione **Programma per i PC** su GitHub
+   (Windows `.exe`, macOS `.dmg`, Linux `.deb`/`.AppImage`).
+3. Al primo avvio il programma cerca Nautilus nella rete e, se ce n'è uno solo, si collega da solo;
+   altrimenti si sceglie dall'elenco o si scrive l'indirizzo (es. `192.168.1.20`). Si entra con il proprio utente di Nautilus.
+
+Dentro il programma:
+- PDF, CSV, XML e backup vanno nella cartella **Download** e si aprono col programma predefinito;
+- i link verso altri siti (per esempio Nyxa) si aprono nel browser;
+- menu *Nautilus → Cambia server…* (Ctrl/Cmd+Maiusc+S), *Ricarica* (Ctrl/Cmd+R), zoom con Ctrl/Cmd + e −;
+- l'interfaccia arriva dal server, quindi è sempre aggiornata: si aggiorna il server, non i PC.
+
+Il programma ricorda solo l'ultimo server usato (non salva password) e le pagine del server non possono usare le sue funzioni interne.
+Su Linux l'anteprima dei PDF nella pagina del documento non si vede (il motore WebKitGTK non la mostra): il pulsante *PDF* funziona.
+
+Per compilarlo a mano serve [Rust](https://rustup.rs) e Node: `cd client && npm install && npx tauri build`.
+
 ## Come vende l'azienda
 
 Alla registrazione (e poi in *Impostazioni → Vendite*) si scelgono uno o più modi di vendere. Decidono quali sezioni si vedono:
@@ -81,6 +107,24 @@ Documenti, fatturazione elettronica, scadenzario e report ci sono sempre.
 - **Ufficio**: tutto tranne utenti, posta e backup.
 - **Consulente**: solo i propri clienti e appuntamenti, niente fatturazione.
 
+## Banca: bonifici da Revolut Business
+
+Nautilus legge i movimenti del conto con la **Revolut Business API**, in sola lettura, e chiude le fatture pagate con bonifico.
+
+1. Su [developer.revolut.com](https://developer.revolut.com/console) → *API keys* → *New*: prodotto Business, permesso **Accounts → Transactions: Read** e nient'altro.
+   Facoltativo ma consigliato: una chiave di firma Ed25519 (`openssl genpkey -algorithm ed25519 -out private.pem`, poi `openssl pkey -in private.pem -pubout -out public.pem`; la pubblica si carica nella console, la privata si incolla in Nautilus).
+   Se limitate gli indirizzi IP della chiave, mettete quello pubblico dell'ufficio o del NAS.
+2. *Impostazioni → Banca*: chiave API, ambiente (conto vero o sandbox), eventuale chiave privata, **Prova la chiave**, poi accendete il collegamento e scegliete ogni quanto leggere.
+3. Pagina **Banca**: *Leggi i bonifici*. Ogni bonifico in entrata finisce in uno di questi stati:
+   - **Abbinato** da solo: una sola fattura aperta con lo stesso importo, e la causale ne cita il numero («Fattura 12 del…», «fatt. n. 12/2026», «FT 12») o chi paga è il cliente;
+   - **Da confermare**: c'è una fattura probabile (solo l'importo torna, più fatture possibili, o numero giusto ma importo diverso): un clic sul candidato;
+   - **Da abbinare**: nessuna fattura aperta torna (si può *Ignorare* se non è un incasso da fattura).
+   Un abbinamento si annulla e la fattura torna da incassare.
+
+Con il **QR di pagamento** sulle fatture la causale arriva già giusta, quindi quasi tutti i bonifici si abbinano da soli.
+Le fatture incassate così risultano pagate anche su Nyxa alla sincronizzazione, se «segna pagate» è acceso.
+I pagamenti online di Nyxa (Revolut Pay) non passano da qui: arrivano già incassati dal connettore Nyxa.
+
 ## Danea Easyfatt
 
 Lo scambio con Easyfatt passa per file nel formato ufficiale Easyfatt-XML e per le cartelle delle fatture elettroniche.
@@ -94,7 +138,7 @@ pagamenti online, solleciti, assistenza e mailing list.
 1. In NYXA Admin create un **token di accesso di lunga durata** (`nyxa_lla_…`) con i permessi:
    - `companies.view`: legge le aziende, che diventano clienti;
    - `billing.view`: legge fatture (in Nautilus diventano bozze da controllare ed emettere), abbonati privati e registro dei pagamenti;
-   - `billing.manage`: per i solleciti via Nyxa e per segnare pagate su Nyxa le fatture incassate in Nautilus;
+   - `billing.manage`: per i solleciti via Nyxa, per segnare pagate su Nyxa le fatture incassate in Nautilus e per rimandare a Nyxa i dati fiscali delle aziende;
    - `support.manage`: per l'assistenza (legge le richieste, risponde da Nautilus);
    - `campaigns.manage`: per la mailing list e il phishing simulato;
    - per la pagina *Piattaforma* anche `companies.manage`, `employees.manage`, `breaches.manage`, `privateUsers.manage`,
@@ -106,6 +150,10 @@ Cosa arriva da Nyxa:
 
 - **Aziende e fatture**. Gli indirizzi di fatturazione di Nyxa sono testo libero: Nautilus li scompone in via, CAP, comune e provincia;
   quando non ci riesce, la fattura segnala di completare la scheda del cliente prima di emetterla.
+  Chi si iscrive da solo a Nyxa non inserisce P.IVA, indirizzo e codice destinatario: completati sulla scheda del cliente,
+  Nautilus li **rimanda a Nyxa** (subito, e a ogni sincronizzazione quello che non è partito), così le fatture successive
+  arrivano già complete. Si manda solo ciò che a Nyxa manca o è diverso; i partner con contratto firmato non si toccano.
+  Serve Nyxa con la rotta `PUT /api/admin/companies/:id/billing-details`. Si spegne in *Impostazioni → Nyxa*.
   Una fattura già pagata online su Nyxa risulta incassata appena emessa.
 - **Abbonati privati**: solo chi paga o deve pagare (non gli account gratuiti). Diventano clienti privati con il loro abbonamento:
   piano, prezzo, rinnovo, ritardi e tentativi di addebito. La pagina *Abbonamenti* mostra ricavo ricorrente (MRR), sospesi, nuovi e disdetti.

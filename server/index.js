@@ -44,9 +44,9 @@ function crea() {
   return app;
 }
 
-// Controlli periodici: ogni minuto si guarda se è ora di leggere le cartelle o sincronizzare Nyxa.
+// Controlli periodici: ogni minuto si guarda se è ora di leggere le cartelle, sincronizzare Nyxa o leggere la banca.
 function avviaControlli() {
-  const ultimo = { cartelle: 0, nyxa: 0 };
+  const ultimo = { cartelle: 0, nyxa: 0, banca: 0 };
   const giro = async () => {
     const ora = Date.now();
     try {
@@ -55,6 +55,11 @@ function avviaControlli() {
       const nx = db.getSetting('nyxa', {});
       if (nx.attivo && nx.sync_automatico_minuti > 0 && ora - ultimo.nyxa >= nx.sync_automatico_minuti * 60e3) { ultimo.nyxa = ora; await require('./lib/nyxa').sincronizza(); }
     } catch (e) { db.log('controlli', e.message, 'avviso'); }
+    // Bonifici dalla banca (Revolut Business): a parte, così un errore della banca non ferma il resto.
+    try {
+      const rv = db.getSetting('revolut', {});
+      if (rv.attivo && rv.sync_automatico_minuti > 0 && ora - ultimo.banca >= rv.sync_automatico_minuti * 60e3) { ultimo.banca = ora; await require('./lib/banca').sincronizza(); }
+    } catch (e) { db.log('banca', e.message, 'avviso'); }
     // Solleciti automatici: una volta al giorno, dalle 9 (se accesi in Impostazioni → Solleciti).
     try {
       const so = db.getSetting('solleciti', {});
@@ -79,6 +84,8 @@ if (require.main === module) {
     const url = `http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`;
     console.log(`Nautilus è attivo su ${url}  (dati in ${db.DB_FILE})`);
     if (process.env.NAUTILUS_APRI_BROWSER !== '0') apriBrowser(url);
+    // Aperto alla rete: gli altri PC lo trovano da soli con il programma Nautilus (server/lib/rete.js).
+    if (require('./lib/rete').avviaRicerca({ host: HOST, porta: PORT, versione: require('../package.json').version })) console.log(`Ricerca in rete attiva: i PC dell'ufficio trovano Nautilus da soli (UDP ${PORT + 1})`);
   });
   avviaControlli();
 }

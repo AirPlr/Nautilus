@@ -25,7 +25,7 @@ function config() {
 function salvaConfig(input) {
   const att = db.getSetting('nyxa', {});
   const next = { ...att };
-  for (const k of ['attivo', 'url', 'importa_aziende', 'importa_fatture', 'segna_pagate', 'aliquota_perc', 'importi_iva_inclusa', 'sync_automatico_minuti', 'importa_privati', 'importa_pagamenti', 'importa_ticket', 'incassa_da_nyxa']) if (input[k] !== undefined) next[k] = input[k];
+  for (const k of ['attivo', 'url', 'importa_aziende', 'importa_fatture', 'segna_pagate', 'aliquota_perc', 'importi_iva_inclusa', 'sync_automatico_minuti', 'importa_privati', 'importa_pagamenti', 'importa_ticket', 'incassa_da_nyxa', 'rimanda_dati_fiscali', 'importa_contratti', 'riduci_dati_dopo_giorni']) if (input[k] !== undefined) next[k] = input[k];
   if (next.url) next.url = normalizzaUrl(next.url);
   if (input.token) {
     if (!/^nyxa_lla_/.test(input.token)) throw errore(400, 'Il token di Nyxa inizia con «nyxa_lla_»: crealo in NYXA Admin → Profilo → Token di accesso');
@@ -195,6 +195,82 @@ async function sincronizzaPrivati(c, esito, fetchImpl) {
       salvaAbbonamento(u, cli.id);
       esito.privati.abbonamenti++;
     }
+    // Account che Nyxa non elenca più = cancellati su Nyxa (chiusura, recesso, mancato pagamento B.7).
+    // Prudenza: con un elenco vuoto (Nyxa senza privati o errore a monte) non si tocca nulla.
+    if (elenco.length) {
+      const presenti = new Set(elenco.map((u) => ID_PRIVATO(u.id)));
+      const adesso = new Date().toISOString();
+      for (const cl of db.all("SELECT id, nyxa_id, nyxa_assente_dal FROM clienti WHERE nyxa_id LIKE 'u:%'")) {
+        if (presenti.has(cl.nyxa_id)) { if (cl.nyxa_assente_dal) db.update('clienti', cl.id, { nyxa_assente_dal: null }); continue; }
+        if (cl.nyxa_assente_dal) continue;
+        db.update('clienti', cl.id, { nyxa_assente_dal: adesso, stato: 'inattivo' });
+        db.run("UPDATE abbonamenti SET stato = 'cancelled', rinnovo_auto = 0, aggiornato_il = ? WHERE cliente_id = ? AND tipo = 'privato' AND stato <> 'cancelled'", [adesso, cl.id]);
+        db.insert('attivita', { cliente_id: cl.id, tipo: 'sistema', testo: 'Account cancellato su Nyxa: abbonamento chiuso' });
+        esito.privati.cancellati = (esito.privati.cancellati || 0) + 1;
+      }
+      esito.privati.dati_ridotti = riduciDatiCancellati(c);
+    }
+  });
+}
+
+/**
+ * Riduzione dei dati dei privati cancellati su Nyxa (informativa privacy: dopo la chiusura si cancella ciò che non serve
+ * per legge). Dopo `riduci_dati_dopo_giorni` (30 di default, 0 = mai) restano solo nome, codice fiscale e indirizzo,
+ * che servono per i documenti fiscali (conservati 10 anni); spariscono contatti, note, referenti e attività scritte a mano.
+ */
+function riduciDatiCancellati(c, ora = Date.now()) {
+  const giorni = c.riduci_dati_dopo_giorni === undefined ? 30 : Number(c.riduci_dati_dopo_giorni);
+  if (!(giorni > 0)) return 0;
+  const limite = new Date(ora - giorni * 864e5).toISOString();
+  let n = 0;
+  for (const cl of db.all("SELECT id FROM clienti WHERE nyxa_id LIKE 'u:%' AND nyxa_assente_dal IS NOT NULL AND nyxa_assente_dal <= ? AND dati_ridotti_il IS NULL", limite)) {
+    db.update('clienti', cl.id, { email: '', telefono: '', cellulare: '', pec: '', note: '', tag: '', prossima_azione: '', prossima_azione_il: null, marketing_consenso: 0, dati_ridotti_il: new Date(ora).toISOString() });
+    db.run('DELETE FROM referenti WHERE cliente_id = ?', [cl.id]);
+    db.run("DELETE FROM attivita WHERE cliente_id = ? AND tipo <> 'sistema'", [cl.id]);
+    db.insert('attivita', { cliente_id: cl.id, tipo: 'sistema', testo: `Dati ridotti ${giorni} giorni dopo la cancellazione su Nyxa: restano solo i dati che servono per i documenti fiscali` });
+    n++;
+  }
+  if (n) db.log('privacy', `${n} clienti privati cancellati su Nyxa: dati ridotti a quelli fiscali`);
+  return n;
+}
+
+// Contratti delle aziende (Termini C.5-C.7) → abbonamenti di tipo «azienda»: ricavo ricorrente, cassa, termini di disdetta.
+// I partner pagano un canone mensile a consuntivo (D.4): restano fuori, arrivano le loro fatture.
+const STATO_CONTRATTO = { active: 'active', pending_payment: 'pending_payment', suspended: 'past_due', ended: 'cancelled' };
+async function sincronizzaContratti(c, esito, fetchImpl) {
+  let risposta;
+  try { risposta = await chiama('/billing/contracts', {}, fetchImpl); }
+  catch (e) {
+    // Nyxa non ancora aggiornata (manca la rotta): si salta in silenzio, il resto della sincronizzazione va avanti.
+    if (/non ha ancora le API/.test(e.message)) { esito.contratti = { letti: 0, aggiornati: 0, non_disponibile: true }; return; }
+    throw e;
+  }
+  const elenco = (risposta.contracts || []).filter((k) => k.type === 'business' && k.endAt);
+  esito.contratti = { letti: elenco.length, aggiornati: 0 };
+  const visti = new Set();
+  db.tx(() => {
+    for (const k of elenco) {
+      const cli = db.get('SELECT id FROM clienti WHERE nyxa_id = ?', String(k.companyId));
+      if (!cli) continue;
+      const nyxaId = `c:${k.companyId}`;
+      visti.add(nyxaId);
+      const prec = db.get('SELECT * FROM abbonamenti WHERE nyxa_id = ?', nyxaId);
+      const anni = Number(k.years) || 1;
+      const dati = {
+        cliente_id: cli.id, tipo: 'azienda', piano: 'business', periodo: anni === 1 ? 'annual' : `${anni}y`, anni, metodo: k.method || '',
+        stato: STATO_CONTRATTO[k.status] || k.status || 'active', pagante: 1, prezzo: Number(k.amount) || 0,
+        rinnovo_auto: k.cancelRequested ? 0 : 1, pagato_fino: k.endAt, prossimo_rinnovo: k.endAt, prossimo_importo: Number(k.amount) || 0,
+        termine_disdetta: k.cancelDeadline || null, in_ritardo_dal: k.dunning?.dueAt || null, chiusura_il: k.cancelEffectiveAt || k.eraseAt || null,
+        iniziato_il: k.startAt, disdetto_il: k.cancelRequested ? (prec?.disdetto_il || new Date().toISOString()) : null,
+        tipo_prezzo: k.size ? `fino a ${k.size} persone` : '', aggiornato_il: new Date().toISOString(),
+      };
+      if (prec) db.update('abbonamenti', prec.id, dati); else db.insert('abbonamenti', { ...dati, nyxa_id: nyxaId });
+      esito.contratti.aggiornati++;
+    }
+    // Un contratto che Nyxa non elenca più (azienda cancellata) si chiude qui, senza toccare lo storico.
+    for (const a of db.all("SELECT id, nyxa_id FROM abbonamenti WHERE tipo = 'azienda' AND stato <> 'cancelled'")) {
+      if (!visti.has(a.nyxa_id)) db.update('abbonamenti', a.id, { stato: 'cancelled', rinnovo_auto: 0, aggiornato_il: new Date().toISOString() });
+    }
   });
 }
 
@@ -229,12 +305,56 @@ async function sincronizzaPagamenti(c, esito, fetchImpl) {
   db.setSetting('nyxa', { ...db.getSetting('nyxa', {}), ultimo_ledger: inizio });
 }
 
+// ── Dati fiscali verso Nyxa ───────────────────────────────────────────────────
+// Chi si iscrive da solo a Nyxa non inserisce P.IVA, indirizzo e codice destinatario: si completano qui (servono per
+// emettere) e si rimandano a Nyxa (PUT /companies/:id/billing-details), così le fatture dopo arrivano già complete.
+// Si manda solo quello che a Nyxa manca o è diverso. Il contratto firmato di un partner, su Nyxa, non si tocca.
+const testoIndirizzo = (c) => {
+  if (!c.indirizzo) return '';
+  const luogo = [[c.cap, c.comune].filter(Boolean).join(' '), c.provincia ? `(${c.provincia})` : ''].filter(Boolean).join(' ');
+  return [c.indirizzo, luogo, c.nazione && c.nazione !== 'IT' ? c.nazione : ''].filter(Boolean).join(', ');
+};
+const conContratto = (a) => Object.values(a?.partnerFlow?.contract?.billing || {}).some(Boolean);
+const confrontabile = (k, v) => {
+  let t = String(v || '').trim();
+  if (k === 'vat') t = t.toUpperCase().replace(/\s+/g, '').replace(/^IT(?=\d{11}$)/, '');
+  if (k === 'sdi' || k === 'fiscalCode') t = t.toUpperCase();
+  if (k === 'pec') t = t.toLowerCase();
+  return t;
+};
+/** Campi da mandare a Nyxa per l'azienda `a` (come la restituisce Nyxa), o null se non c'è niente da mandare. */
+function datiFiscaliDaInviare(cliente, a) {
+  if (!cliente || cliente.tipo === 'privato' || !cliente.nyxa_id || cliente.nyxa_id.startsWith('u:') || conContratto(a)) return null;
+  const b = a?.billing || {};
+  const nostri = { legalName: cliente.ragione_sociale, vat: cliente.partita_iva, fiscalCode: cliente.codice_fiscale, billingAddress: testoIndirizzo(cliente), sdi: cliente.codice_destinatario, pec: cliente.pec };
+  const loro = { legalName: b.legalName, vat: b.vat || a?.vatNumber, fiscalCode: b.fiscalCode || a?.fiscalCode, billingAddress: b.billingAddress || b.seat || a?.address, sdi: b.sdi, pec: b.pec || a?.pec };
+  const diff = {};
+  for (const k of Object.keys(nostri)) if (nostri[k] && confrontabile(k, nostri[k]) !== confrontabile(k, loro[k])) diff[k] = String(nostri[k]).trim();
+  return Object.keys(diff).length ? diff : null;
+}
+
+/** Dopo una modifica della scheda: manda subito a Nyxa i dati fiscali cambiati. → campi inviati, o null. */
+async function rimandaDatiFiscali(clienteId, fetchImpl) {
+  const c = config();
+  if (!c.attivo || c.rimanda_dati_fiscali === false || !c.url || !c.token) return null;
+  const cliente = db.get('SELECT * FROM clienti WHERE id = ?', clienteId);
+  if (!cliente?.nyxa_id || cliente.tipo === 'privato' || cliente.nyxa_id.startsWith('u:')) return null;
+  const percorso = `/companies/${encodeURIComponent(cliente.nyxa_id)}/billing-details`;
+  const att = await chiama(percorso, {}, fetchImpl);
+  if (att.source === 'partner_contract') return null;
+  const diff = datiFiscaliDaInviare(cliente, { billing: { legalName: att.legalName, vat: att.vat, fiscalCode: att.fiscalCode, billingAddress: att.address, sdi: att.sdi, pec: att.pec } });
+  if (!diff) return null;
+  await chiama(percorso, { method: 'PUT', body: diff }, fetchImpl);
+  db.log('nyxa', `Dati fiscali di ${cliente.ragione_sociale || cliente.codice} inviati a Nyxa (${Object.keys(diff).join(', ')})`);
+  return diff;
+}
+
 /** Sincronizza: aziende → clienti, fatture → bozze. → { aziende:{nuove,aggiornate}, fatture:{importate}, pagate, errori } */
 async function sincronizza(fetchImpl) {
   const c = config();
   if (!c.attivo) throw errore(400, 'Il connettore Nyxa è spento');
   const esito = { aziende: { lette: 0, nuove: 0, aggiornate: 0 }, fatture: { lette: 0, importate: 0 }, privati: { letti: 0, nuovi: 0, aggiornati: 0, abbonamenti: 0 },
-    pagamenti: { letti: 0, nuovi: 0 }, incassate: 0, ticket: { nuovi: 0, aggiornati: 0 }, pagate: 0, errori: [] };
+    pagamenti: { letti: 0, nuovi: 0 }, incassate: 0, ticket: { nuovi: 0, aggiornati: 0 }, pagate: 0, dati_fiscali: 0, errori: [] };
   const aziende = (await chiama('/companies', {}, fetchImpl)).filter((a) => !a.isDemo && !a.poolOf);
   esito.aziende.lette = aziende.length;
   if (c.importa_aziende !== false) {
@@ -244,6 +364,20 @@ async function sincronizza(fetchImpl) {
         if (r === 'nuovo') esito.aziende.nuove++; else if (r === 'aggiornato') esito.aziende.aggiornate++;
       }
     });
+  }
+  // Dati fiscali completati qui → Nyxa. Al primo errore ci si ferma (permesso che manca, Nyxa non aggiornata): si riprova al giro dopo.
+  if (c.rimanda_dati_fiscali !== false) {
+    for (const a of aziende) {
+      const diff = datiFiscaliDaInviare(db.get('SELECT * FROM clienti WHERE nyxa_id = ?', String(a.id)), a);
+      if (!diff) continue;
+      try {
+        await chiama(`/companies/${encodeURIComponent(a.id)}/billing-details`, { method: 'PUT', body: diff }, fetchImpl);
+        esito.dati_fiscali++;
+      } catch (e) {
+        esito.errori.push(`Dati fiscali di ${a.name}: ${e.message}`);
+        if (e.status === 502) break;
+      }
+    }
   }
   if (c.importa_fatture !== false) {
     for (const a of aziende) {
@@ -258,6 +392,10 @@ async function sincronizza(fetchImpl) {
           const d = docDaFatturaNyxa(a.id, inv.id);
           if (d && incassaDocumento(d.id, inv.paidAt, 'risulta pagata su Nyxa')) esito.incassate++;
         }
+        // Nyxa la sollecita già da sola (rinnovo non pagato C.6, partner D.9)? Allora Nautilus non manda solleciti automatici
+        // in più (i Termini prevedono solo quelli di Nyxa al 5°, 10° e 15° giorno). Nyxa vecchia senza il campo: si presume di sì.
+        const daNyxa = inv.autoDunning === false ? 0 : 1;
+        db.run('UPDATE documenti SET sollecitato_da_nyxa = ? WHERE nyxa_ref = ? AND sollecitato_da_nyxa <> ?', [daNyxa, ref, daNyxa]);
         if (!cliente || db.get('SELECT 1 FROM documenti WHERE nyxa_ref = ?', ref)) continue;
         // L'importo in Nyxa è il totale da incassare: se è IVA inclusa (impostazione) si scorpora.
         const aliquota = c.aliquota_perc ?? 22;
@@ -271,6 +409,7 @@ async function sincronizza(fetchImpl) {
           righe: [{ descrizione: inv.description || 'Servizio Nyxa', quantita: 1, prezzo, aliquota_perc: aliquota }],
           nyxa_ref: { companyId: String(a.id), invoiceId: String(inv.id) },
         });
+        db.run('UPDATE documenti SET sollecitato_da_nyxa = ? WHERE nyxa_ref = ?', [daNyxa, ref]);
         esito.fatture.importate++;
       }
     }
@@ -278,6 +417,7 @@ async function sincronizza(fetchImpl) {
   // Ogni parte va avanti anche se un'altra non riesce (per esempio un permesso che manca al token).
   const parte = async (nome, fn) => { try { await fn(); } catch (e) { esito.errori.push(`${nome}: ${e.message}`); } };
   if (c.importa_privati !== false) await parte('Privati', () => sincronizzaPrivati(c, esito, fetchImpl));
+  if (c.importa_contratti !== false) await parte('Contratti', () => sincronizzaContratti(c, esito, fetchImpl));
   if (c.importa_pagamenti !== false) await parte('Pagamenti', () => sincronizzaPagamenti(c, esito, fetchImpl));
   if (c.importa_ticket !== false) await parte('Assistenza', async () => { esito.ticket = await require('./assistenza').daNyxa(fetchImpl); });
   if (c.segna_pagate) {
@@ -299,4 +439,4 @@ async function sincronizza(fetchImpl) {
   return esito;
 }
 
-module.exports = { normalizzaUrl, config, salvaConfig, pubblica, prova, sincronizza, chiama, clienteDaAzienda, clienteDaPrivato, incassaDocumento, dopoEmissione, ID_PRIVATO };
+module.exports = { normalizzaUrl, config, salvaConfig, pubblica, prova, sincronizza, chiama, clienteDaAzienda, clienteDaPrivato, incassaDocumento, dopoEmissione, ID_PRIVATO, datiFiscaliDaInviare, rimandaDatiFiscali, riduciDatiCancellati };

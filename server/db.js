@@ -237,6 +237,31 @@ const MIGRATIONS = [
   );
   CREATE INDEX ticket_messaggi_ticket ON ticket_messaggi(ticket_id);
   `,
+  // 3 — movimenti del conto in banca (Revolut Business) e loro abbinamento alle scadenze
+  `
+  CREATE TABLE movimenti_banca (
+    id INTEGER PRIMARY KEY, fonte TEXT NOT NULL DEFAULT 'revolut', esterno_id TEXT NOT NULL,
+    data TEXT NOT NULL, importo REAL NOT NULL, valuta TEXT NOT NULL DEFAULT 'EUR',
+    ordinante TEXT NOT NULL DEFAULT '', causale TEXT NOT NULL DEFAULT '',
+    stato TEXT NOT NULL DEFAULT 'da_abbinare' CHECK (stato IN ('abbinato','da_confermare','da_abbinare','ignorato')),
+    scadenze_abbinate TEXT NOT NULL DEFAULT '[]', documento_id INTEGER REFERENCES documenti(id) ON DELETE SET NULL,
+    candidati TEXT NOT NULL DEFAULT '[]',
+    motivo TEXT NOT NULL DEFAULT '', abbinato_da TEXT NOT NULL DEFAULT '', abbinato_il TEXT,
+    creato_il TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (fonte, esterno_id)
+  );
+  CREATE INDEX movimenti_banca_stato ON movimenti_banca(stato, data);
+  `,
+  // 4 — contratti delle aziende tra gli abbonamenti, fatture sollecitate da Nyxa, riduzione dei dati dei privati cancellati
+  `
+  ALTER TABLE abbonamenti ADD COLUMN tipo TEXT NOT NULL DEFAULT 'privato';
+  ALTER TABLE abbonamenti ADD COLUMN anni INTEGER;
+  ALTER TABLE abbonamenti ADD COLUMN termine_disdetta TEXT;
+  ALTER TABLE abbonamenti ADD COLUMN metodo TEXT NOT NULL DEFAULT '';
+  ALTER TABLE documenti ADD COLUMN sollecitato_da_nyxa INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE clienti ADD COLUMN nyxa_assente_dal TEXT;
+  ALTER TABLE clienti ADD COLUMN dati_ridotti_il TEXT;
+  `,
 ];
 
 let db;

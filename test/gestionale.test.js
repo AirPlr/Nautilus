@@ -18,7 +18,18 @@ const chiama = async (metodo, url, body) => {
 const giorni = (n) => new Date(Date.now() + n * 86400e3).toISOString();
 const TOKEN = 'nyxa_lla_GESTIONALE';
 const visti = [];
+const inviati = [];
 const nyxa = {
+  contratti: [
+    { companyId: 'az9', type: 'business', years: 2, amount: 4800, monthly: 200, method: 'transfer', status: 'active', size: 50,
+      startAt: '2026-01-15T00:00:00.000Z', endAt: '2028-01-15T00:00:00.000Z', cancelDeadline: giorni(60), cancelRequested: false },
+    { companyId: 'azP', type: 'partner', startAt: '2026-01-01', duration: '12 mesi', status: 'active' },
+  ],
+  companies: [
+    { id: 'az9', name: 'Omega Srl', contactEmail: 'amm@omega.it', billing: { legalName: 'Omega S.r.l.', vat: pivaValida('4444444444'), sdi: 'KRRH6B9', billingAddress: 'Via Po 4, 20121 Milano (MI)' } },
+    { id: 'az7', name: 'Iscritta Da Sola', contactEmail: 'ref@sola.it' },
+    { id: 'azP', name: 'Partner Spa', contactEmail: 'p@partner.it', partnerFlow: { contract: { billing: { legalName: 'Partner S.p.A.' } } } },
+  ],
   subscribers: [
     { id: 'p1', name: 'Mario Rossi', email: 'mario@test.it', fiscalCode: 'RSSMRA80A01H501U', phone: '3331234567', plan: 'completo', billingPeriod: 'monthly', status: 'past_due', payer: true, price: 10.99,
       autoRenew: true, paidUntil: giorni(-4), nextRenewal: null, subscriptionStartedAt: giorni(-60), createdAt: giorni(-60), paymentState: { dueAt: giorni(-4), nextAttemptAt: giorni(2), deleteAt: giorni(11), failures: 1 } },
@@ -43,8 +54,22 @@ test.before(async () => {
   const finto = express();
   finto.use(express.json());
   finto.use((req, res, next) => { visti.push(`${req.method} ${req.originalUrl}`); if (req.get('Authorization') !== `Bearer ${TOKEN}`) return res.status(401).json({ error: 'no' }); next(); });
-  finto.get('/api/admin/companies', (req, res) => res.json([{ id: 'az9', name: 'Omega Srl', contactEmail: 'amm@omega.it', billing: { legalName: 'Omega S.r.l.', vat: pivaValida('4444444444'), sdi: 'KRRH6B9', billingAddress: 'Via Po 4, 20121 Milano (MI)' } }]));
+  finto.get('/api/admin/companies', (req, res) => res.json(nyxa.companies));
+  finto.get('/api/admin/billing/contracts', (req, res) => res.json({ contracts: nyxa.contratti }));
+  finto.get('/api/admin/companies/:id/billing-details', (req, res) => {
+    const a = nyxa.companies.find((c) => c.id === req.params.id);
+    const b = a.billing || {};
+    res.json({ legalName: b.legalName || '', vat: b.vat || '', fiscalCode: b.fiscalCode || '', address: b.billingAddress || '', sdi: b.sdi || '', pec: b.pec || '', source: a.partnerFlow ? 'partner_contract' : 'gestionale' });
+  });
+  finto.put('/api/admin/companies/:id/billing-details', (req, res) => {
+    const a = nyxa.companies.find((c) => c.id === req.params.id);
+    if (a.partnerFlow) return res.status(409).json({ error: 'contratto', code: 'partner_contract' });
+    inviati.push({ id: a.id, ...req.body });
+    a.billing = { ...(a.billing || {}), ...req.body };
+    res.json({ ok: true });
+  });
   finto.get('/api/admin/companies/az9/invoices', (req, res) => res.json({ invoices: [{ id: 'i1', number: '2026/0011', description: 'Canone annuale', amount: 240, issuedAt: giorni(-40), dueAt: giorni(-10), paidAt: null }] }));
+  finto.get('/api/admin/companies/:id/invoices', (req, res) => res.json({ invoices: [] }));
   finto.post('/api/admin/companies/az9/invoices/i1/remind', (req, res) => res.json({ id: 'i1', reminders: [{ at: new Date().toISOString() }] }));
   finto.get('/api/admin/billing/subscribers', (req, res) => res.json({ subscribers: nyxa.subscribers }));
   finto.get('/api/admin/billing/ledger', (req, res) => res.json({ payments: nyxa.ledger }));
@@ -102,10 +127,11 @@ test('fattura pagata online su Nyxa: risulta incassata in Nautilus', async () =>
 });
 
 test('abbonamenti e cassa: MRR, sospesi, rinnovi previsti', async () => {
-  const a = (await chiama('GET', '/abbonamenti')).data;
+  const a = (await chiama('GET', '/abbonamenti?tipo=privato')).data;
   assert.strictEqual(a.abbonamenti.length, 3);
-  assert.strictEqual(a.kpi.attivi, 2);
-  assert.strictEqual(a.kpi.mrr, Math.round((5.49 + 179.88 / 12) * 100) / 100);
+  assert.strictEqual(a.kpi.attivi, 3, 'due privati e il contratto dell\'azienda');
+  assert.strictEqual(a.kpi.mrr_privati, Math.round((5.49 + 179.88 / 12) * 100) / 100);
+  assert.strictEqual(a.kpi.mrr, Math.round((5.49 + 179.88 / 12 + 4800 / 24) * 100) / 100);
   assert.strictEqual(a.kpi.in_sospeso, 1);
   assert.strictEqual((await chiama('GET', '/abbonamenti?stato=sospesi')).data.abbonamenti.length, 1);
   await chiama('PUT', '/cassa/saldo', { importo: '1000,50' });
@@ -151,9 +177,14 @@ test('solleciti: chi deve pagare, sollecito via Nyxa, limite di Nyxa, telefonata
   const mario = (await chiama('GET', `/clienti/${db.get("SELECT id FROM clienti WHERE nyxa_id = 'u:p1'").id}`)).data;
   assert.strictEqual(mario.solleciti.length, 2);
   assert.strictEqual(mario.abbonamenti[0].piano, 'completo');
-  // Giro automatico: la soglia dei 7 giorni è passata, quella dei 15 no.
+  // Giro automatico: la fattura la sollecita già Nyxa da sola (C.6, D.9), quindi Nautilus non ne manda altri.
   db.setSetting('solleciti', { automatici: true, giorni: [7, 15] });
-  const giro = (await chiama('POST', '/solleciti/giro')).data;
+  assert.strictEqual(db.get('SELECT sollecitato_da_nyxa FROM documenti WHERE id = ?', doc.id).sollecitato_da_nyxa, 1);
+  let giro = (await chiama('POST', '/solleciti/giro')).data;
+  assert.deepStrictEqual([giro.inviati, giro.saltati], [0, 1], 'niente solleciti doppi');
+  // Una fattura che Nyxa non sollecita (fatta a mano): il giro automatico la sollecita, una volta per soglia.
+  db.run('UPDATE documenti SET sollecitato_da_nyxa = 0 WHERE id = ?', doc.id);
+  giro = (await chiama('POST', '/solleciti/giro')).data;
   assert.strictEqual(giro.inviati, 1);
   assert.strictEqual((await chiama('POST', '/solleciti/giro')).data.inviati, 0, 'una volta per soglia');
 });
@@ -200,6 +231,81 @@ test('assistenza: ticket da Nyxa con priorità e cliente, ticket locale, rispost
   assert.strictEqual((await chiama('PUT', `/ticket/${nuovo.data.id}`, { priorita: 'altissima' })).status, 400);
   const cr = (await chiama('GET', '/cruscotto')).data;
   assert.ok(cr.assistenza && cr.abbonamenti.mrr > 0 && cr.solleciti.abbonamenti === 1);
+});
+
+test('dati fiscali: completati in Nautilus tornano a Nyxa, solo quelli diversi, mai sul contratto di un partner', async () => {
+  await chiama('POST', '/nyxa/sincronizza');
+  // Già allineati: niente da mandare.
+  assert.deepStrictEqual(inviati.filter((x) => x.id === 'az9'), []);
+  const sola = db.get("SELECT * FROM clienti WHERE nyxa_id = 'az7'");
+  const piva = pivaValida('5555555555');
+  inviati.length = 0;
+  const r = await chiama('PUT', `/clienti/${sola.id}`, { ...sola, ragione_sociale: 'Iscritta Da Sola S.r.l.', partita_iva: piva, indirizzo: 'Via Verdi 3', cap: '00184', comune: 'Roma', provincia: 'RM', codice_destinatario: 'M5UXCR1' });
+  assert.strictEqual(r.status, 200, JSON.stringify(r.data));
+  for (let i = 0; i < 20 && !inviati.length; i++) await new Promise((ok) => setTimeout(ok, 25));
+  assert.deepStrictEqual(inviati, [{ id: 'az7', legalName: 'Iscritta Da Sola S.r.l.', vat: piva, billingAddress: 'Via Verdi 3, 00184 Roma (RM)', sdi: 'M5UXCR1' }]);
+  // L'indirizzo mandato si rilegge uguale.
+  const { scomponiIndirizzo } = require('../server/lib/validazione');
+  assert.deepStrictEqual(scomponiIndirizzo('Via Verdi 3, 00184 Roma (RM)'), { indirizzo: 'Via Verdi 3', cap: '00184', comune: 'Roma', provincia: 'RM' });
+  // Il giro di sincronizzazione dopo non rimanda niente; il partner con contratto non si tocca mai.
+  inviati.length = 0;
+  db.update('clienti', db.get("SELECT id FROM clienti WHERE nyxa_id = 'azP'").id, { partita_iva: pivaValida('6666666666') });
+  const s = (await chiama('POST', '/nyxa/sincronizza')).data;
+  assert.strictEqual(s.dati_fiscali, 0);
+  assert.deepStrictEqual(inviati, []);
+  // Spento dalle impostazioni: non parte nulla.
+  await chiama('PUT', '/nyxa', { rimanda_dati_fiscali: false });
+  await chiama('PUT', `/clienti/${sola.id}`, { ...db.get('SELECT * FROM clienti WHERE id = ?', sola.id), pec: 'amm@pec.sola.it' });
+  await new Promise((ok) => setTimeout(ok, 100));
+  assert.deepStrictEqual(inviati, []);
+  await chiama('PUT', '/nyxa', { rimanda_dati_fiscali: true });
+  const s2 = (await chiama('POST', '/nyxa/sincronizza')).data;
+  assert.strictEqual(s2.dati_fiscali, 1, 'la PEC cambiata da spento parte al giro dopo');
+  assert.deepStrictEqual(inviati, [{ id: 'az7', pec: 'amm@pec.sola.it' }]);
+});
+
+test('contratti delle aziende negli abbonamenti: ricavo mensile, cassa, termine di disdetta', async () => {
+  await chiama('POST', '/nyxa/sincronizza');
+  const k = db.get("SELECT * FROM abbonamenti WHERE nyxa_id = 'c:az9'");
+  assert.ok(k, 'contratto importato');
+  assert.deepStrictEqual([k.tipo, k.anni, k.periodo, k.prezzo, k.metodo, k.rinnovo_auto], ['azienda', 2, '2y', 4800, 'transfer', 1]);
+  assert.ok(!db.get("SELECT 1 FROM abbonamenti WHERE nyxa_id = 'c:azP'"), 'i partner pagano a consuntivo: restano fuori');
+  const { kpi, abbonamenti } = (await chiama('GET', '/abbonamenti?tipo=azienda')).data;
+  assert.deepStrictEqual(abbonamenti.map((a) => a.nyxa_id), ['c:az9']);
+  assert.strictEqual(kpi.mrr_aziende, 200, '4.800 € per 2 anni = 200 € al mese');
+  assert.strictEqual(kpi.termini_disdetta_vicini, 1, 'termine di disdetta fra 60 giorni');
+  assert.strictEqual((await chiama('GET', '/abbonamenti?stato=termine')).data.abbonamenti.length, 1);
+  // Disdetta su Nyxa: non si rinnova più, esce dal ricavo ricorrente e dagli avvisi.
+  nyxa.contratti[0] = { ...nyxa.contratti[0], cancelRequested: true, cancelEffectiveAt: nyxa.contratti[0].endAt };
+  await chiama('POST', '/nyxa/sincronizza');
+  const dopo = (await chiama('GET', '/abbonamenti?tipo=azienda')).data;
+  assert.strictEqual(dopo.abbonamenti[0].rinnovo_auto, 0);
+  assert.ok(dopo.abbonamenti[0].disdetto_il);
+  assert.strictEqual(dopo.kpi.mrr_aziende, 0);
+  assert.strictEqual(dopo.kpi.termini_disdetta_vicini, 0);
+});
+
+test('privati cancellati su Nyxa: abbonamento chiuso, poi dati ridotti a quelli fiscali', async () => {
+  const via = nyxa.subscribers.find((u) => u.id === 'p2');
+  nyxa.subscribers = nyxa.subscribers.filter((u) => u !== via);
+  const s = (await chiama('POST', '/nyxa/sincronizza')).data;
+  assert.strictEqual(s.privati.cancellati, 1);
+  let cl = db.get("SELECT * FROM clienti WHERE nyxa_id = 'u:p2'");
+  assert.strictEqual(cl.stato, 'inattivo');
+  assert.strictEqual(cl.dati_ridotti_il, null, 'nei primi giorni i dati restano');
+  assert.strictEqual(db.get('SELECT stato FROM abbonamenti WHERE cliente_id = ?', cl.id).stato, 'cancelled');
+  // Passati i 30 giorni: restano nome, codice fiscale e indirizzo; via contatti e note.
+  db.update('clienti', cl.id, { nyxa_assente_dal: giorni(-31), note: 'chiama dopo le 18' });
+  const ridotti = require('../server/lib/nyxa').riduciDatiCancellati(db.getSetting('nyxa', {}));
+  assert.strictEqual(ridotti, 1);
+  cl = db.get('SELECT * FROM clienti WHERE id = ?', cl.id);
+  assert.deepStrictEqual([cl.email, cl.cellulare, cl.note], ['', '', '']);
+  assert.ok(cl.dati_ridotti_il && (cl.nome || cl.cognome), 'restano i dati che servono per i documenti fiscali');
+  // Una seconda volta non fa nulla; se l'account torna su Nyxa il segno si toglie.
+  assert.strictEqual(require('../server/lib/nyxa').riduciDatiCancellati(db.getSetting('nyxa', {})), 0);
+  nyxa.subscribers.push(via);
+  await chiama('POST', '/nyxa/sincronizza');
+  assert.strictEqual(db.get('SELECT nyxa_assente_dal FROM clienti WHERE id = ?', cl.id).nyxa_assente_dal, null);
 });
 
 test('mailing list: campagne e iscritti da Nyxa', async () => {

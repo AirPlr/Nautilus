@@ -4,6 +4,7 @@ const PDFDocument = require('pdfkit');
 const db = require('../db');
 const { numeroDocumento } = require('./fatturapa');
 const { nomeCliente } = require('./validazione');
+const qr = require('./qrPagamento');
 
 const TITOLI = { fattura: 'Fattura', nota_credito: 'Nota di credito', preventivo: 'Preventivo', proforma: 'Fattura proforma' };
 const MODALITA = { MP01: 'Contanti', MP02: 'Assegno', MP05: 'Bonifico', MP08: 'Carta di pagamento', MP12: 'RiBa', MP19: 'Addebito SEPA' };
@@ -99,10 +100,24 @@ function genera(doc) {
   // Pagamento
   y = Math.max(y, yr) + 16;
   if (doc.tipo === 'fattura' && doc.scadenze?.length) {
+    // QR SEPA della prima rata ancora da pagare, a destra del blocco (si spegne in Impostazioni → Documenti).
+    const rata = doc.modalita_pagamento === 'MP05' && conf.qr_pagamento !== false ? doc.scadenze.find((s) => !s.pagato_il && s.importo > 0) : null;
+    const epc = rata && qr.testoEpc({ beneficiario: az.ragione_sociale, iban: az.iban, bic: az.bic, importo: rata.importo,
+      causale: `Fattura ${numeroDocumento(doc)} del ${dataIt(doc.data)}${doc.scadenze.length > 1 ? `, rata del ${dataIt(rata.data)}` : ''}` });
+    const lato = 78;
+    const testoW = epc ? W - lato - 16 : W;
+    if (epc && y + lato + 24 > pdf.page.height - 80) { pdf.addPage(); y = 48; }
     pdf.font('Helvetica').fontSize(8).fillColor(MUTED).text('PAGAMENTO', 48, y);
-    pdf.fontSize(9).fillColor(INK).text(`${MODALITA[doc.modalita_pagamento] || doc.modalita_pagamento}${az.iban && doc.modalita_pagamento === 'MP05' ? ` — IBAN ${az.iban}${az.banca ? ' (' + az.banca + ')' : ''}` : ''}`, 48, y + 11, { width: W });
-    pdf.text(doc.scadenze.map((s) => `Scadenza ${dataIt(s.data)}: ${euro(s.importo)}${s.pagato_il ? ' (pagata)' : ''}`).join('\n'), { width: W });
-    y = pdf.y + 10;
+    pdf.fontSize(9).fillColor(INK).text(`${MODALITA[doc.modalita_pagamento] || doc.modalita_pagamento}${az.iban && doc.modalita_pagamento === 'MP05' ? ` — IBAN ${az.iban}${az.banca ? ' (' + az.banca + ')' : ''}` : ''}`, 48, y + 11, { width: testoW });
+    pdf.text(doc.scadenze.map((s) => `Scadenza ${dataIt(s.data)}: ${euro(s.importo)}${s.pagato_il ? ' (pagata)' : ''}`).join('\n'), { width: testoW });
+    let fine = pdf.y;
+    if (epc) {
+      const qx = 48 + W - lato;
+      qr.disegna(pdf, epc, qx, y, lato);
+      pdf.font('Helvetica').fontSize(6.5).fillColor(MUTED).text(`Inquadra con l'app della banca: ${euro(rata.importo)}`, qx - 20, y + lato + 2, { width: lato + 20, align: 'right' });
+      fine = Math.max(fine, pdf.y);
+    }
+    y = fine + 10;
   }
   if (doc.tipo === 'preventivo') {
     pdf.font('Helvetica').fontSize(9).fillColor(INK).text(`Offerta valida ${conf.validita_preventivo_giorni || 30} giorni dalla data del documento.`, 48, y, { width: W });
