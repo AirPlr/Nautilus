@@ -5,8 +5,8 @@
 # Così docker-compose.yml resta uguale alla repo e l'auto updater
 # (che si ferma se trova modifiche locali) non viene mai bloccato.
 # Adatta i percorsi a sinistra dei ":" alle tue cartelle condivise.
+# Esempio: una cartella del NAS da cui caricare a mano gli XML (non serve per Sibill, che lavora via internet).
 services:
   nautilus:
     volumes:
-      - /volume1/Danea/Nautilus:/easyfatt/scambio
-      - /volume1/Danea/FattureElettroniche:/easyfatt/ricevute:ro
+      - /volume1/Documenti/FattureElettroniche:/fatture:ro

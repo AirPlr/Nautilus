@@ -1,4 +1,4 @@
-// Impostazioni: azienda, modello di vendita, documenti, IVA e pagamenti, listino, Easyfatt, Nyxa, email, richiami,
+// Impostazioni: azienda, modello di vendita, documenti, IVA e pagamenti, listino, Sibill, Nyxa, email, richiami,
 // solleciti, assistenza, utenti, backup.
 import React, { useEffect, useState } from 'react';
 import Icona from '../icone.jsx';
@@ -9,7 +9,7 @@ import { SceltaCanali } from './Accesso.jsx';
 
 const SEZIONI = [
   ['azienda', 'Azienda', 'impostazioni'], ['vendite', 'Modello di vendita', 'stella'], ['documenti', 'Documenti e numerazione', 'documenti'],
-  ['iva', 'IVA e pagamenti', 'euro'], ['articoli', 'Listino', 'nota'], ['easyfatt', 'Danea Easyfatt', 'cartella'], ['nyxa', 'Connettore Nyxa', 'collega'], ['banca', 'Banca (Revolut)', 'banca'],
+  ['iva', 'IVA e pagamenti', 'euro'], ['articoli', 'Listino', 'nota'], ['sibill', 'Sibill (SdI)', 'invia'], ['nyxa', 'Connettore Nyxa', 'collega'], ['banca', 'Banca (Revolut)', 'banca'],
   ['email', 'Posta in uscita', 'posta', 'admin'], ['solleciti', 'Solleciti di pagamento', 'campana'], ['assistenza', 'Assistenza', 'cuffie'],
   ['appuntamenti', 'Appuntamenti e richiami', 'agenda', null, 'diretta'],
   ['utenti', 'Utenti', 'clienti', 'admin'], ['manutenzione', 'Backup e importazioni', 'scudo', 'admin'], ['registro', 'Registro attività', 'info'],
@@ -18,7 +18,7 @@ const SEZIONI = [
 export default function Impostazioni({ sezione = 'azienda' }) {
   const { admin, ha } = useApp();
   const voci = SEZIONI.filter(([, , , ruolo, canale]) => (!ruolo || admin) && (!canale || ha(canale)));
-  const Corpo = { azienda: Azienda, vendite: Vendite, documenti: Documenti, iva: Iva, articoli: Articoli, easyfatt: Easyfatt, nyxa: Nyxa, banca: Banca, email: Email, solleciti: Solleciti, assistenza: AssistenzaImp, appuntamenti: Appuntamenti, utenti: Utenti, manutenzione: Manutenzione, registro: Registro }[sezione] || Azienda;
+  const Corpo = { azienda: Azienda, vendite: Vendite, documenti: Documenti, iva: Iva, articoli: Articoli, sibill: Sibill, nyxa: Nyxa, banca: Banca, email: Email, solleciti: Solleciti, assistenza: AssistenzaImp, appuntamenti: Appuntamenti, utenti: Utenti, manutenzione: Manutenzione, registro: Registro }[sezione] || Azienda;
   return (
     <>
       <Testata titolo="Impostazioni" />
@@ -104,7 +104,7 @@ function Documenti() {
   return (
     <>
       <Card titolo="Numerazione" icona="documenti">
-        <p className="muted small" style={{ marginTop: 0 }}>La numerazione riparte da 1 ogni anno, per tipo e sezionale. Il sezionale (es. «A», «E») si aggiunge al numero: 12/A. Lascia vuoto per numeri semplici; deve coincidere con quello che usi in Easyfatt.</p>
+        <p className="muted small" style={{ marginTop: 0 }}>La numerazione riparte da 1 ogni anno, per tipo e sezionale. Il sezionale (es. «A», «E») si aggiunge al numero: 12/A. Lascia vuoto per numeri semplici. Usa un sezionale diverso per le note di credito (es. «NC»): in Sibill ogni numero deve essere unico.</p>
         <div className="form-grid">
           <Campo label="Sezionale fatture" className="c4"><Input value={v.sezionale_fatture} onChange={set('sezionale_fatture')} maxLength={10} /></Campo>
           <Campo label="Sezionale note di credito" className="c4"><Input value={v.sezionale_note_credito} onChange={set('sezionale_note_credito')} maxLength={10} /></Campo>
@@ -255,34 +255,55 @@ function ArticoloForm({ a, aliquote, onChiudi, onFatto }) {
   );
 }
 
-function Easyfatt() {
-  const { v, set, setV, salva, occupato } = useSezione('easyfatt');
-  const [verifiche, setVerifiche] = useState({});
+function Sibill() {
+  const { admin } = useApp();
+  const { dati, ricarica } = useDati('/sibill');
+  const [v, setV] = useState(null);
+  const [token, setToken] = useState('');
+  const [prova, setProva] = useState(null);
+  const [esegui, occupato] = useAzione();
+  useEffect(() => { if (dati) setV(dati); }, [dati]);
   if (!v) return <Caricamento />;
-  const verifica = async (k) => { const r = await get(`/cartelle/verifica?percorso=${encodeURIComponent(v[k])}`).catch((e) => ({ ok: false, messaggio: e.message })); setVerifiche({ ...verifiche, [k]: r }); };
-  const cartella = (k, label, hint) => (
-    <Campo label={label} className="c12" hint={hint} err={verifiche[k] && !verifiche[k].ok ? verifiche[k].messaggio : undefined}>
-      <div className="row"><Input value={v[k]} onChange={set(k)} className="mono" placeholder="C:\Easyfatt\Scambio" /><Btn onClick={() => verifica(k)} disabled={!v[k]}>Verifica</Btn>{verifiche[k]?.ok && <Badge c="verde">Raggiungibile</Badge>}</div>
-    </Campo>
-  );
+  const set = (k, x) => setV({ ...v, [k]: x });
+  const salva = async () => {
+    await esegui(() => put('/sibill', { attivo: !!v.attivo, ambiente: v.ambiente || 'production', company_id: v.company_id || '', emetti_subito: v.emetti_subito !== false, sync_automatico_minuti: v.sync_automatico_minuti || 0, importa_ricevute: v.importa_ricevute !== false, ricevute_dal: v.ricevute_dal || '', token: token || undefined }), 'Collegamento salvato');
+    setToken(''); ricarica();
+  };
+  const verifica = async () => { setProva(null); try { setProva(await post('/sibill/prova')); } catch (e) { setProva({ ok: false, errore: e.message }); } };
   return (
     <>
-      <Card titolo="Come lavorano insieme Nautilus ed Easyfatt" icona="cartella">
+      <Card titolo="Come lavorano insieme Nautilus e Sibill" icona="invia">
         <ol className="passaggi">
-          <li><b>Fatture emesse.</b> Le emetti in Nautilus e le passi a Easyfatt: Nautilus scrive un file <span className="mono">.DefXml</span> nella cartella di scambio. In Easyfatt: <i>File → Importa → Documenti da file Easyfatt-Xml</i>, poi invii allo SdI dal pannello Fattura elettronica.</li>
-          <li><b>Ricevute SdI e fatture dei fornitori.</b> Esporta da Easyfatt (o scarica dal cassetto fiscale) gli XML e le ricevute nella cartella delle ricevute: Nautilus le legge, aggiorna lo stato delle fatture e registra gli acquisti.</li>
-          <li><b>Anagrafica clienti.</b> L'elenco clienti di Easyfatt esportato in CSV si importa da <a href="#/ricezione">Ricezione</a>; i doppioni vengono riconosciuti da P.IVA e codice fiscale.</li>
+          <li><b>Fatture emesse.</b> Le emetti in Nautilus e le mandi a Sibill da <a href="#/documenti">Documenti</a>: Nautilus prepara l'XML FatturaPA, Sibill lo firma e lo trasmette allo SdI con il numero di Nautilus.</li>
+          <li><b>Esito dello SdI.</b> Nautilus rilegge da Sibill lo stato delle fatture inviate: consegnata, mancata consegna, scartata, rifiutata. Una fattura scartata si corregge e si rimanda con lo stesso numero.</li>
+          <li><b>Fatture dei fornitori.</b> Quelle che arrivano in Sibill vengono scaricate in <a href="#/ricezione">Ricezione</a> con le scadenze di pagamento, una volta sola.</li>
         </ol>
       </Card>
-      <Card titolo="Cartelle" icona="cartella">
+      <Card titolo="Collegamento" icona="collega" azioni={<Badge c={v.attivo ? 'verde' : 'grigio'}>{v.attivo ? 'Attivo' : 'Spento'}</Badge>}>
+        <p className="muted small" style={{ marginTop: 0 }}>Token e company ID si generano in Sibill da <i>Impostazioni → Integrazioni → Connettori → Genera</i>. Copia il token subito: Sibill non lo mostra più. Provate prima con un'azienda dell'ambiente di prova (app.dev.sibill.com).</p>
         <div className="form-grid">
-          {cartella('cartella_scambio', 'Cartella di scambio', 'Qui Nautilus scrive i documenti da importare in Easyfatt. Percorso completo.')}
-          {cartella('cartella_ricevute', 'Cartella delle ricevute e delle fatture passive', 'Da qui Nautilus legge XML, P7M e ricevute SdI. Può coincidere con quella di scambio.')}
-          <Campo label="Controllo automatico" className="c6"><Scelta opzioni={[[0, 'Solo a mano'], [5, 'Ogni 5 minuti'], [15, 'Ogni 15 minuti'], [60, 'Ogni ora']]} value={v.controllo_automatico_minuti} onChange={(e) => setV({ ...v, controllo_automatico_minuti: Number(e.target.value) })} /></Campo>
-          <div className="c12"><Spunta label="Usa i codici cliente di Nautilus in Easyfatt (es. C00012); spegni se in Easyfatt hai già una codifica tua" checked={v.codice_cliente_da_nautilus} onChange={(x) => setV({ ...v, codice_cliente_da_nautilus: x })} /></div>
+          <div className="c12"><Spunta label="Collegamento attivo" checked={!!v.attivo} onChange={(x) => set('attivo', x)} disabled={!admin} /></div>
+          <Campo label="Token" className="c12" hint={v.token_impostato ? 'Già salvato (cifrato). Scrivine uno nuovo solo per sostituirlo.' : 'Il token dell\'azienda: non scade, trattalo come una password.'}>
+            <Input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder={v.token_impostato ? '•••••••••••• salvato' : 'token'} autoComplete="off" disabled={!admin} />
+          </Campo>
+          <Campo label="Company ID" className="c6"><Input value={v.company_id || ''} onChange={(e) => set('company_id', e.target.value)} className="mono" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" disabled={!admin} /></Campo>
+          <Campo label="Ambiente" className="c6"><Scelta opzioni={[['production', 'Produzione (fatture vere)'], ['development', 'Sviluppo (prove)']]} value={v.ambiente || 'production'} onChange={(e) => set('ambiente', e.target.value)} disabled={!admin} /></Campo>
+          {v.ambiente === 'development' && <div className="c12"><Avviso>Nell'ambiente di prova le fatture con un codice destinatario vero vengono scartate: usate WSTACLH, WSNOHOR o WSUGFIF (aziende) oppure WSIDKD (PA).</Avviso></div>}
+          <div className="sezione-form">Invio</div>
+          <div className="c12"><Spunta label="Invia subito allo SdI (spento: le fatture arrivano in Sibill come bozze e le invii dalla WebApp di Sibill)" checked={v.emetti_subito !== false} onChange={(x) => set('emetti_subito', x)} disabled={!admin} /></div>
+          <div className="sezione-form">Ricezione</div>
+          <div className="c12"><Spunta label="Scarica le fatture dei fornitori da Sibill" checked={v.importa_ricevute !== false} onChange={(x) => set('importa_ricevute', x)} disabled={!admin} /></div>
+          <Campo label="Fatture ricevute a partire dal" className="c4" hint="Vuoto = dal 1° gennaio di quest'anno"><Input type="date" value={v.ricevute_dal || ''} onChange={(e) => set('ricevute_dal', e.target.value)} disabled={!admin} /></Campo>
+          <Campo label="Controllo automatico" className="c4"><Scelta opzioni={[[0, 'Solo a mano'], [5, 'Ogni 5 minuti'], [15, 'Ogni 15 minuti'], [60, 'Ogni ora']]} value={v.sync_automatico_minuti ?? 15} onChange={(e) => set('sync_automatico_minuti', Number(e.target.value))} disabled={!admin} /></Campo>
+          <div className="c4" style={{ alignSelf: 'end' }}><span className="small muted">Ultimo controllo: {v.ultima_sincronizzazione ? dataOra(v.ultima_sincronizzazione) : 'mai'}</span></div>
         </div>
+        {prova && <div className="mt">{prova.ok ? <Avviso tipo="verde">Collegamento riuscito{prova.azienda ? ` con ${prova.azienda}` : ''} ({prova.ambiente === 'development' ? 'ambiente di prova' : 'produzione'}).</Avviso> : <Avviso tipo="rosso">{prova.errore}</Avviso>}</div>}
       </Card>
-      <Salva onClick={salva} occupato={occupato} />
+      <div className="row">
+        <div className="grow" />
+        {admin && <Btn onClick={verifica} icona="collega" disabled={!v.token_impostato || !v.company_id}>Prova il collegamento</Btn>}
+        {admin && <Btn v="primario" icona="ok" onClick={salva} disabled={occupato}>Salva</Btn>}
+      </div>
     </>
   );
 }

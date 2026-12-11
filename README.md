@@ -1,6 +1,6 @@
 # Nautilus
 
-CRM locale con fatturazione elettronica e collegamento a **Danea Easyfatt**, con connettore per **Nyxa**.
+CRM locale con fatturazione elettronica e invio allo SdI tramite **Sibill**, con connettore per **Nyxa**.
 Gira sul computer dell'ufficio (nessun cloud): i dati restano in un file SQLite nella cartella `dati/`.
 
 Cosa fa:
@@ -9,8 +9,8 @@ Cosa fa:
 - **Documenti**: fatture, note di credito, preventivi e proforma, con PDF, invio per email, incassi e scadenze.
   Sulle fatture con bonifico il PDF porta il **QR di pagamento SEPA** (EPC): il cliente lo inquadra con l'app della banca e trova IBAN, importo e causale.
 - **Fatturazione elettronica**:
-  - *invio*: genera l'XML FatturaPA 1.2.2 (validato) e passa i documenti a Easyfatt, che li firma e li manda allo SdI;
-  - *ricezione*: importa fatture passive (XML e P7M) e ricevute SdI, abbinandole ai documenti emessi.
+  - *invio*: genera l'XML FatturaPA 1.2.2 (validato) e lo manda a Sibill, che lo firma e lo trasmette allo SdI; l'esito (consegnata, scartata…) torna da solo;
+  - *ricezione*: scarica da Sibill le fatture dei fornitori; a mano importa anche fatture passive (XML e P7M) e ricevute SdI.
 - **Banca** (Revolut Business): legge i bonifici in arrivo e li abbina da solo alle fatture aperte quando importo e numero in causale (o chi paga) tornano; gli altri li propone da confermare con un clic.
 - **Scadenzario** di entrate e uscite, **report** di fatturato e vendite con esportazioni CSV.
 - **Cassa**: saldo in banca e previsione settimana per settimana di entrate (fatture e rinnovi degli abbonamenti) e uscite.
@@ -24,7 +24,7 @@ Cosa fa:
 ## Requisiti
 
 - [Node.js](https://nodejs.org) **22.13 o successivo**.
-- Windows, macOS o Linux. Per il collegamento con Easyfatt serve lo stesso PC (o una cartella condivisa) su cui gira Easyfatt.
+- Windows, macOS o Linux. Per l'invio allo SdI serve un account [Sibill](https://sibill.com) e l'accesso a internet verso `integration.sibill.com`.
 
 ## Installazione e avvio
 
@@ -47,7 +47,7 @@ npm start
 Nautilus si apre su <http://127.0.0.1:4780>. Al primo avvio si crea l'azienda, si sceglie **come vende** e si crea l'utente amministratore.
 
 **Su un NAS o un server** (Docker): `docker compose up -d --build`, poi `http://IP-DEL-NAS:4780` dai PC dell'ufficio.
-Guida completa, con Nyxa in cloud e le cartelle di Easyfatt: [docs/nas.md](docs/nas.md).
+Guida completa, con Nyxa e Sibill in cloud: [docs/nas.md](docs/nas.md).
 
 Variabili d'ambiente utili:
 
@@ -125,10 +125,34 @@ Con il **QR di pagamento** sulle fatture la causale arriva già giusta, quindi q
 Le fatture incassate così risultano pagate anche su Nyxa alla sincronizzazione, se «segna pagate» è acceso.
 I pagamenti online di Nyxa (Revolut Pay) non passano da qui: arrivano già incassati dal connettore Nyxa.
 
-## Danea Easyfatt
+## Sibill (invio allo SdI)
 
-Lo scambio con Easyfatt passa per file nel formato ufficiale Easyfatt-XML e per le cartelle delle fatture elettroniche.
-Configurazione e procedure sono in [docs/easyfatt.md](docs/easyfatt.md).
+Le fatture emesse partono verso lo SdI tramite le API di Sibill; da Sibill tornano gli esiti e le fatture dei fornitori.
+Configurazione, prove nell'ambiente di sviluppo e fatture scartate: [docs/sibill.md](docs/sibill.md).
+
+## Pulire il database
+
+Per un'installazione senza Docker c'è lo script `scripts/pulisci-db.js` (su Windows anche `Pulisci database.bat`).
+Chiudete Nautilus prima di lanciarlo: prima di ogni modifica salva una copia in `dati/backup/`.
+
+```bash
+npm run pulisci-db
+```
+
+Toglie i resti di Danea Easyfatt (colonne, impostazioni, stato «In Easyfatt») e le sessioni scadute, poi compatta il file. I dati di lavoro restano.
+Le fatture che erano state passate a Easyfatt risultano «Inviate», così non si rimandano per sbaglio con Sibill.
+
+```bash
+npm run pulisci-db -- --dati
+```
+
+Cancella anche clienti, documenti, fatture ricevute, scadenze, appuntamenti, ticket e movimenti; restano utenti, impostazioni, consulenti, listino, aliquote e pagamenti.
+
+```bash
+npm run pulisci-db -- --tutto
+```
+
+Cancella il database: al prossimo avvio Nautilus riparte come appena installato. Le opzioni `--dati` e `--tutto` chiedono di scrivere PULISCI (o si aggiunge `--si`).
 
 ## Connettore Nyxa
 

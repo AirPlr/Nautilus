@@ -1,19 +1,16 @@
 // Documenti di vendita: preventivi, proforma, fatture e note di credito.
 // Ciclo di vita: bozza (modificabile, senza numero) → emesso (numerato, dati del cliente congelati, scadenze create).
 // Una fattura emessa non si modifica: si corregge con una nota di credito (come vuole la normativa).
-const fs = require('fs');
-const path = require('path');
 const db = require('../db');
 const { calcolaTotali, serveBollo, calcolaRate, isoDate, IMPORTO_BOLLO, r2, num } = require('./importi');
 const { datiFatturazioneMancanti, nomeCliente } = require('./validazione');
 const fatturapa = require('./fatturapa');
-const easyfatt = require('./easyfatt');
 
 const errore = (status, msg) => Object.assign(new Error(msg), { status });
 const TIPI = ['preventivo', 'proforma', 'fattura', 'nota_credito'];
 const ELETTRONICI = ['fattura', 'nota_credito'];
 const CAMPI = ['tipo', 'data', 'cliente_id', 'causale', 'note', 'note_interne', 'condizione_pagamento_id', 'modalita_pagamento', 'split_payment', 'trattativa_id', 'appuntamento_id', 'documento_origine_id', 'sezionale'];
-const CAMPI_CLIENTE = ['id', 'tipo', 'ragione_sociale', 'nome', 'cognome', 'partita_iva', 'codice_fiscale', 'codice_destinatario', 'pec', 'indirizzo', 'cap', 'comune', 'provincia', 'nazione', 'email', 'telefono', 'cellulare', 'easyfatt_codice'];
+const CAMPI_CLIENTE = ['id', 'tipo', 'ragione_sociale', 'nome', 'cognome', 'partita_iva', 'codice_fiscale', 'codice_destinatario', 'pec', 'indirizzo', 'cap', 'comune', 'provincia', 'nazione', 'email', 'telefono', 'cellulare'];
 
 const sezionalePredefinito = (tipo) => {
   const conf = db.getSetting('documenti', {});
@@ -189,39 +186,6 @@ function xmlFatturaPA(id) {
   });
 }
 
-// ── Easyfatt ─────────────────────────────────────────────────────────────────────
-/** Scrive un Easyfatt-XML con i documenti indicati (emessi) nella cartella di scambio. → { nomeFile, percorso, xml, documenti } */
-function esportaEasyfatt(ids, { scrivi = true } = {}) {
-  const docs = ids.map(carica).filter(Boolean);
-  if (!docs.length) throw errore(400, 'Nessun documento da esportare');
-  const bozze = docs.filter((d) => d.stato === 'bozza');
-  if (bozze.length) throw errore(409, 'Emetti i documenti prima di passarli a Easyfatt');
-  const conf = db.getSetting('easyfatt', {});
-  const azienda = db.getSetting('azienda', {});
-  const rate = {}; const nomePagamento = {};
-  for (const d of docs) {
-    rate[d.id] = d.scadenze.map((s) => ({ data: s.data, importo: s.importo, pagato: !!s.pagato_il }));
-    if (d.condizione_pagamento_id) nomePagamento[d.id] = db.get('SELECT nome FROM condizioni_pagamento WHERE id = ?', d.condizione_pagamento_id)?.nome;
-  }
-  const xml = easyfatt.esportaDocumenti(docs, azienda, { rate, nomePagamento, iban: azienda.iban, codiceDaNautilus: conf.codice_cliente_da_nautilus });
-  const nomeFile = easyfatt.nomeFileExport(docs.length === 1 ? `${docs[0].tipo}-${docs[0].numero_completo}` : `${docs.length}-documenti`);
-  let percorso = null;
-  if (scrivi && conf.cartella_scambio) {
-    fs.mkdirSync(conf.cartella_scambio, { recursive: true });
-    percorso = path.join(conf.cartella_scambio, nomeFile);
-    fs.writeFileSync(percorso, xml, 'utf8');
-  }
-  const ora = new Date().toISOString();
-  db.tx(() => {
-    for (const d of docs) {
-      db.update('documenti', d.id, { easyfatt_esportato_il: ora, stato_sdi: ELETTRONICI.includes(d.tipo) && d.stato_sdi === 'da_inviare' ? 'esportato' : d.stato_sdi });
-      if (d.cliente_id && conf.codice_cliente_da_nautilus !== false) db.run("UPDATE clienti SET easyfatt_codice = ? WHERE id = ? AND easyfatt_codice = ''", [easyfatt.codiceCliente({ id: d.cliente_id }), d.cliente_id]);
-    }
-  });
-  db.log('easyfatt', `Esportati ${docs.length} documenti${percorso ? ' in ' + percorso : ''}`);
-  return { nomeFile, percorso, xml, documenti: docs.length };
-}
-
 const STATI_SDI = ['da_inviare', 'esportato', 'inviato', 'consegnato', 'mancata_consegna', 'scartato', 'accettato', 'rifiutato', 'decorrenza_termini'];
 function impostaStatoSdi(id, stato, identificativo) {
   if (!STATI_SDI.includes(stato)) throw errore(400, 'Stato SdI non valido');
@@ -229,4 +193,4 @@ function impostaStatoSdi(id, stato, identificativo) {
   return carica(id);
 }
 
-module.exports = { carica, crea, modifica, emetti, converti, elimina, creaScadenze, xmlFatturaPA, esportaEasyfatt, impostaStatoSdi, etichetta, TIPI, STATI_SDI, r2 };
+module.exports = { carica, crea, modifica, emetti, converti, elimina, creaScadenze, xmlFatturaPA, impostaStatoSdi, etichetta, TIPI, STATI_SDI, r2 };

@@ -1,7 +1,7 @@
 // Connettore Nyxa: legge dall'API di NYXA Admin le aziende clienti e le loro fatture, e le porta in Nautilus.
 // - Aziende → clienti (riconosciute da nyxa_id, poi P.IVA/CF): si completano solo i campi vuoti.
 // - Fatture Nyxa → fatture in bozza in Nautilus (una riga con descrizione e importo), da controllare ed emettere:
-//   da lì vanno a Easyfatt e allo SdI. Ogni fattura Nyxa si importa una volta sola (nyxa_ref).
+//   da lì vanno a Sibill e allo SdI. Ogni fattura Nyxa si importa una volta sola (nyxa_ref).
 // - Facoltativo: quando in Nautilus una fattura importata risulta incassata, la si segna pagata anche in Nyxa.
 // - Privati abbonati → clienti privati con il loro abbonamento (Variante, prezzo, rinnovo, pagamento in sospeso).
 // - Registro dei pagamenti (Revolut Pay) → pagamenti online; una fattura pagata online risulta incassata anche qui.

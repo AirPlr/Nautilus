@@ -23,11 +23,11 @@ const DEFAULT_SETTINGS = {
     ],
   },
   appuntamenti: { tipologie: ['Dimostrazione', 'Assistenza', 'Consumabili', 'Consulenza', 'Altro'], durata_minuti: 60 },
-  easyfatt: {
-    cartella_scambio: '', // cartella dove Nautilus scrive gli Easyfatt-XML e da cui legge esportazioni e fatture ricevute
-    cartella_ricevute: '', // fatture passive (XML/P7M) e ricevute SdI: si leggono da qui
-    controllo_automatico_minuti: 0, // 0 = solo a mano
-    codice_cliente_da_nautilus: true,
+  // Sibill: intermediario verso lo SdI (lib/sibill.js). Il token si salva cifrato (lib/segreti.js).
+  sibill: {
+    attivo: false, ambiente: 'production', company_id: '', token: '',
+    emetti_subito: true, // false = le fatture arrivano in Sibill come bozze e si inviano dalla WebApp di Sibill
+    sync_automatico_minuti: 15, importa_ricevute: true, ricevute_dal: '', ultima_sincronizzazione: null,
   },
   nyxa: {
     attivo: false, url: '', token: '', // il token si salva cifrato (lib/segreti.js)

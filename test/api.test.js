@@ -112,7 +112,7 @@ test('ruolo consulente: vede solo il suo, niente fatturazione', async () => {
   assert.strictEqual((await chiama('PUT', '/impostazioni/azienda', { ragione_sociale: 'Hack' }, { ck })).status, 403);
 });
 
-test('documenti via API: PDF, XML, Easyfatt', async () => {
+test('documenti via API: PDF, XML, invio a Sibill', async () => {
   impostaAzienda();
   const c = (await chiama('POST', '/clienti', { tipo: 'azienda', ragione_sociale: 'Idro Srl', partita_iva: pivaValida('4444444444'), indirizzo: 'Via Mare 2', cap: '16100', comune: 'Genova', provincia: 'GE' })).data.cliente;
   const d = (await chiama('POST', '/documenti', { tipo: 'fattura', cliente_id: c.id, righe: [{ descrizione: 'Manutenzione', prezzo: 150, aliquota_perc: 22 }] })).data;
@@ -124,12 +124,12 @@ test('documenti via API: PDF, XML, Easyfatt', async () => {
   assert.strictEqual(Buffer.from(await pdfRes.arrayBuffer()).subarray(0, 4).toString(), '%PDF');
   const xml = await chiama('GET', `/documenti/${d.id}/xml`);
   assert.match(xml.data, /<FormatoTrasmissione>FPR12<\/FormatoTrasmissione>/);
-  const daPassare = (await chiama('GET', '/documenti?da_easyfatt=1')).data;
-  assert.ok(daPassare.some((x) => x.id === d.id));
-  const ex = await chiama('POST', '/documenti/easyfatt', { ids: [d.id] });
-  assert.strictEqual(ex.status, 200);
-  assert.match(ex.data.xml, /EasyfattDocuments/, 'senza cartella configurata l\'XML torna indietro');
-  assert.strictEqual((await chiama('GET', '/documenti?da_easyfatt=1')).data.length, 0);
+  const daInviare = (await chiama('GET', '/documenti?da_sibill=1')).data;
+  assert.ok(daInviare.some((x) => x.id === d.id));
+  const ex = await chiama('POST', '/documenti/sibill', { ids: [d.id] });
+  assert.strictEqual(ex.status, 400, 'con il collegamento spento non parte niente');
+  assert.match(ex.data.errore, /Sibill/);
+  assert.ok((await chiama('GET', '/documenti?da_sibill=1')).data.some((x) => x.id === d.id), 'resta da inviare');
   const cr = (await chiama('GET', '/cruscotto')).data;
   assert.ok(cr.fatturato.anno >= 150 && cr.incassi.da_incassare >= 183);
 });

@@ -1,9 +1,9 @@
 // Editor di fatture, note di credito, preventivi e proforma.
-// Bozza: tutto modificabile. Emesso: sola lettura con anteprima PDF, XML FatturaPA, Easyfatt, email, incassi.
+// Bozza: tutto modificabile. Emesso: sola lettura con anteprima PDF, XML FatturaPA, invio a Sibill, email, incassi.
 import React, { useEffect, useMemo, useState } from 'react';
 import Icona from '../icone.jsx';
 import { Avviso, Badge, BadgeDa, Btn, Campo, Caricamento, Card, Input, Area, Modale, Scelta, SceltaCliente, Vuoto, useApp, useAzione, useConferma, useDati, vai } from '../ui.jsx';
-import { del, get, post, put, salvaTesto, scarica } from '../api.js';
+import { del, get, post, put, scarica } from '../api.js';
 import { MODALITA, STATI_DOC, STATI_SDI, TIPI_DOC, data, dataOra, euro, oggiIso, numeroDoc } from '../formato.js';
 
 const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
@@ -179,7 +179,7 @@ function Bozza({ doc, nuovo, onRicarica }) {
               {(cliente?.tipo === 'pa' || v.split_payment) && <label className="check"><input type="checkbox" checked={v.split_payment} onChange={(e) => set('split_payment', e.target.checked)} />Split payment</label>}
             </div>
           </Card>
-          {['fattura', 'nota_credito'].includes(v.tipo) && <div className="small muted" style={{ padding: '0 4px' }}><Icona n="info" s={14} /> Dopo l'emissione la fattura passa a Easyfatt, che la invia allo SdI. Nautilus genera anche l'XML FatturaPA.</div>}
+          {['fattura', 'nota_credito'].includes(v.tipo) && <div className="small muted" style={{ padding: '0 4px' }}><Icona n="info" s={14} /> Dopo l'emissione Nautilus genera l'XML FatturaPA e lo manda a Sibill, che lo invia allo SdI.</div>}
         </div>
       </div>
     </>
@@ -202,11 +202,14 @@ function Emesso({ doc: d, onRicarica }) {
     vai(`/documenti/${r.id}`);
   };
   const duplica = async () => { const r = await esegui(() => post(`/documenti/${d.id}/duplica`), 'Copia creata in bozza'); vai(`/documenti/${r.id}`); };
-  const easyfatt = async () => {
-    const r = await esegui(() => post('/documenti/easyfatt', { ids: [d.id] }));
-    if (r.percorso) toast(`Scritto in ${r.percorso}: importalo in Easyfatt`); else { salvaTesto(r.nomeFile, r.xml); toast('File scaricato: importalo in Easyfatt'); }
+  const daMandare = elettronico && (!d.sibill_id || d.stato_sdi === 'scartato') && ['da_inviare', 'scartato'].includes(d.stato_sdi);
+  const mandaASibill = async () => {
+    if (d.stato_sdi === 'scartato' && !(await conferma('Rimandare la fattura corretta allo SdI con lo stesso numero? Se è ancora in Sibill, la versione scartata viene eliminata lì per liberare il numero.', { ok: 'Rimanda' }))) return;
+    const r = await esegui(() => post('/documenti/sibill', { ids: [d.id] }));
+    if (r.errori?.length) toast(r.errori[0].errore, 'errore'); else toast('Fattura mandata a Sibill');
     onRicarica();
   };
+  const aggiornaDaSibill = async () => { await esegui(() => post(`/documenti/${d.id}/sibill/aggiorna`), 'Stato riletto da Sibill'); onRicarica(); };
   const statoPrev = async (stato) => { await esegui(() => put(`/documenti/${d.id}`, { stato }), 'Stato aggiornato'); onRicarica(); };
   const incasso = async (s, pagato) => { await esegui(() => put(`/scadenze/${s.id}`, { pagato_il: pagato ? oggi : '' }), pagato ? 'Incasso registrato' : undefined); onRicarica(); };
 
@@ -226,7 +229,7 @@ function Emesso({ doc: d, onRicarica }) {
         <div className="row-wrap">
           <Btn icona="stampa" onClick={() => scarica(`/documenti/${d.id}/pdf?scarica=1`)}>PDF</Btn>
           <Btn icona="posta" onClick={() => setMail(true)}>Email</Btn>
-          {elettronico && <Btn icona="invia" v={d.easyfatt_esportato_il ? '' : 'primario'} onClick={easyfatt} disabled={occupato}>{d.easyfatt_esportato_il ? 'Ripassa a Easyfatt' : 'Passa a Easyfatt'}</Btn>}
+          {daMandare && <Btn icona="invia" v="primario" onClick={mandaASibill} disabled={occupato}>{d.stato_sdi === 'scartato' ? 'Rimanda a Sibill' : 'Manda a Sibill'}</Btn>}
           {['preventivo', 'proforma'].includes(d.tipo) && <Btn v="primario" icona="documenti" onClick={() => converti('fattura')}>Fattura</Btn>}
           {d.tipo === 'fattura' && <Btn icona="indietro" onClick={() => converti('nota_credito')}>Nota di credito</Btn>}
           <Btn icona="copia" onClick={duplica} title="Duplica" />
@@ -258,13 +261,13 @@ function Emesso({ doc: d, onRicarica }) {
             <Card titolo="Fattura elettronica" icona="ricevute" azioni={<Btn sm v="ghost" onClick={() => setSdi(true)}>Cambia stato</Btn>}>
               <dl className="dati-lista">
                 <dt>Stato SdI</dt><dd><BadgeDa mappa={STATI_SDI} v={d.stato_sdi} /></dd>
-                <dt>Easyfatt</dt><dd>{d.easyfatt_esportato_il ? `passata ${dataOra(d.easyfatt_esportato_il)}` : 'non ancora passata'}</dd>
+                <dt>Sibill</dt><dd>{d.sibill_id ? <>mandata {d.sibill_inviato_il ? dataOra(d.sibill_inviato_il) : ''}{d.sibill_stato ? <span className="tiny faint mono"> · {d.sibill_stato}</span> : null}</> : 'non ancora mandata'}</dd>
                 {d.sdi_identificativo && <><dt>Id SdI</dt><dd className="mono">{d.sdi_identificativo}</dd></>}
                 {d.sdi_nome_file && <><dt>File</dt><dd className="mono small">{d.sdi_nome_file}</dd></>}
               </dl>
               {d.notifiche.length > 0 && <ul className="lista mt">{d.notifiche.map((x) => <li key={x.id}><Badge c={['NS', 'NE'].includes(x.tipo) && /EC02|scart/i.test(x.messaggio) ? 'rosso' : 'grigio'} nodot>{x.tipo}</Badge><div className="grow small">{x.messaggio || x.nome_file}<div className="tiny faint">{dataOra(x.ricevuta_il)}</div></div></li>)}</ul>}
-              {d.stato_sdi === 'scartato' && <div className="mt"><Avviso tipo="rosso">Lo SdI ha scartato la fattura: correggi i dati del cliente e reinvia da Easyfatt con lo stesso numero e la stessa data (entro 5 giorni).</Avviso></div>}
-              <div className="row mt"><Btn sm icona="scarica" onClick={() => scarica(`/documenti/${d.id}/xml`)}>XML FatturaPA</Btn><Btn sm icona="scarica" onClick={() => scarica(`/documenti/${d.id}/easyfatt`)}>XML Easyfatt</Btn></div>
+              {d.stato_sdi === 'scartato' && <div className="mt"><Avviso tipo="rosso">Lo SdI ha scartato la fattura: correggi i dati del cliente (in anagrafica) e premi «Rimanda a Sibill». Si rimanda con lo stesso numero e la stessa data, entro 5 giorni dallo scarto.</Avviso></div>}
+              <div className="row mt"><Btn sm icona="scarica" onClick={() => scarica(`/documenti/${d.id}/xml`)}>XML FatturaPA</Btn>{d.sibill_id && <Btn sm icona="aggiorna" onClick={aggiornaDaSibill} disabled={occupato}>Rileggi da Sibill</Btn>}</div>
             </Card>
           )}
 
@@ -314,7 +317,7 @@ function StatoSdi({ d, onChiudi, onFatto }) {
   const salva = async () => { await esegui(() => post(`/documenti/${d.id}/stato-sdi`, { stato, identificativo: ident }), 'Stato SdI aggiornato'); onFatto(); };
   return (
     <Modale titolo="Stato della fattura elettronica" onChiudi={onChiudi} onInvia={salva} piede={<><Btn onClick={onChiudi}>Annulla</Btn><button className="btn primario" disabled={occupato}>Salva</button></>}>
-      <p className="muted" style={{ marginTop: 0 }}>Di solito lo stato si aggiorna da solo leggendo le ricevute SdI. Cambialo a mano solo se l'esito lo vedi in Easyfatt.</p>
+      <p className="muted" style={{ marginTop: 0 }}>Di solito lo stato si aggiorna da solo, leggendolo da Sibill. Cambialo a mano solo per le fatture inviate in altro modo (per esempio prima di Sibill).</p>
       <div className="col">
         <Campo label="Stato"><Scelta opzioni={Object.fromEntries(Object.entries(STATI_SDI).filter(([k]) => k !== 'non_applicabile'))} value={stato} onChange={(e) => setStato(e.target.value)} /></Campo>
         <Campo label="Identificativo SdI (facoltativo)"><Input value={ident} onChange={(e) => setIdent(e.target.value)} /></Campo>

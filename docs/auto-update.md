@@ -28,7 +28,7 @@ Log: `dati/auto-update.log` (nella cartella dell'app sul NAS).
    `contents: read` solo su `AirPlr/SimpCRM`. Non mettere token o
    chiavi dentro la repo.
 2. **Sposta i percorsi locali fuori da `docker-compose.yml`**: quelli
-   di Easyfatt (`/volume1/Danea/...`) vanno in
+   del tuo NAS (cartelle condivise montate nel container) vanno in
    `docker-compose.override.yml` (copia
    `docker-compose.override.yml.example` in
    `docker-compose.override.yml` sul NAS e adatta i percorsi),

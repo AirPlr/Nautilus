@@ -1,8 +1,8 @@
-// Elenco documenti di vendita, con passaggio a Easyfatt delle fatture emesse.
+// Elenco documenti di vendita, con invio a Sibill (e da lì allo SdI) delle fatture emesse.
 import React, { useEffect, useState } from 'react';
 import Icona from '../icone.jsx';
 import { Avviso, Badge, BadgeDa, Btn, Caricamento, Scelta, Tabs, Testata, Vuoto, useApp, useAzione, useDati, vai } from '../ui.jsx';
-import { post, salvaTesto, scarica } from '../api.js';
+import { post, scarica } from '../api.js';
 import { STATI_DOC, STATI_SDI, TIPI_DOC, data, euro, numeroDoc } from '../formato.js';
 
 export default function Documenti({ query = {} }) {
@@ -14,15 +14,15 @@ export default function Documenti({ query = {} }) {
   useEffect(() => { const t = setTimeout(() => setF((x) => ({ ...x, q })), 250); return () => clearTimeout(t); }, [q]);
   const qs = new URLSearchParams(Object.entries({ ...f, tipo }).filter(([, v]) => v)).toString();
   const { dati, caricamento, ricarica } = useDati(`/documenti?${qs}`);
-  const { dati: daPassare, ricarica: ricaricaDaPassare } = useDati('/documenti?da_easyfatt=1');
+  const { dati: daPassare, ricarica: ricaricaDaPassare } = useDati('/documenti?da_sibill=1');
   const [esegui, occupato] = useAzione();
   const { toast } = useApp();
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
 
   const esporta = async (ids) => {
-    const r = await esegui(() => post('/documenti/easyfatt', { ids }));
-    if (r.percorso) toast(`${r.documenti} documenti scritti in ${r.percorso}: importali in Easyfatt`);
-    else { salvaTesto(r.nomeFile, r.xml); toast(`File ${r.nomeFile} scaricato: importalo in Easyfatt (la cartella di scambio non è impostata)`); }
+    const r = await esegui(() => post('/documenti/sibill', { ids }));
+    if (r.inviate) toast(`${r.inviate} ${r.inviate === 1 ? 'fattura mandata' : 'fatture mandate'} a Sibill`);
+    if (r.errori?.length) toast(r.errori.map((e) => `${e.numero || e.id}: ${e.errore}`).join(' · '), 'errore');
     setScelti(new Set()); ricarica(); ricaricaDaPassare();
   };
   const tutti = (dati || []).filter((d) => d.stato === 'emesso' && ['fattura', 'nota_credito'].includes(d.tipo));
@@ -39,8 +39,8 @@ export default function Documenti({ query = {} }) {
 
       {daPassare?.length > 0 && (
         <div className="mb"><Avviso tipo="info" icona="invia">
-          <div className="row-wrap"><span className="grow"><b>{daPassare.length} {daPassare.length === 1 ? 'fattura emessa da passare' : 'fatture emesse da passare'} a Easyfatt</b> per l'invio allo SdI.</span>
-            <Btn sm v="primario" icona="invia" disabled={occupato} onClick={() => esporta(daPassare.map((d) => d.id))}>Passa tutte a Easyfatt</Btn></div>
+          <div className="row-wrap"><span className="grow"><b>{daPassare.length} {daPassare.length === 1 ? 'fattura emessa da mandare' : 'fatture emesse da mandare'} a Sibill</b> per l'invio allo SdI.</span>
+            <Btn sm v="primario" icona="invia" disabled={occupato} onClick={() => esporta(daPassare.map((d) => d.id))}>Manda tutte a Sibill</Btn></div>
         </Avviso></div>
       )}
 
@@ -54,7 +54,7 @@ export default function Documenti({ query = {} }) {
         <input className="input" type="date" value={f.dal} onChange={set('dal')} style={{ width: 160 }} title="Dal" />
         <span className="muted">→</span>
         <input className="input" type="date" value={f.al} onChange={set('al')} style={{ width: 160 }} title="Al" />
-        {scelti.size > 0 && <Btn v="primario" icona="invia" disabled={occupato} onClick={() => esporta([...scelti])}>Passa {scelti.size} a Easyfatt</Btn>}
+        {scelti.size > 0 && <Btn v="primario" icona="invia" disabled={occupato} onClick={() => esporta([...scelti])}>Manda {scelti.size} a Sibill</Btn>}
       </div>
 
       <div className="card">
@@ -63,7 +63,7 @@ export default function Documenti({ query = {} }) {
             <table className="tabella">
               <thead><tr>
                 <th style={{ width: 30 }}><input type="checkbox" aria-label="Seleziona tutte" checked={tutti.length > 0 && tutti.every((d) => scelti.has(d.id))} onChange={(e) => setScelti(new Set(e.target.checked ? tutti.map((d) => d.id) : []))} /></th>
-                <th>Documento</th><th>Data</th><th>Cliente</th><th>Stato</th><th>SdI / Easyfatt</th><th className="num">Imponibile</th><th className="num">Totale</th><th className="num">Da incassare</th>
+                <th>Documento</th><th>Data</th><th>Cliente</th><th>Stato</th><th>SdI</th><th className="num">Imponibile</th><th className="num">Totale</th><th className="num">Da incassare</th>
               </tr></thead>
               <tbody>
                 {dati.map((d) => (

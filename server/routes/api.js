@@ -14,7 +14,8 @@ const report = require('../lib/report');
 const nyxa = require('../lib/nyxa');
 const email = require('../lib/email');
 const pdf = require('../lib/pdf');
-const easyfatt = require('../lib/easyfatt');
+const csvClienti = require('../lib/csvClienti');
+const sibill = require('../lib/sibill');
 const assistenza = require('../lib/assistenza');
 const solleciti = require('../lib/solleciti');
 const cassa = require('../lib/cassa');
@@ -77,7 +78,7 @@ r.post('/clienti/doppioni', tutti, (req, res) => res.json(clienti.possibiliDoppi
 r.post('/clienti', tutti, (req, res) => res.status(201).json(clienti.crea(req.body || {}, req.utente)));
 r.get('/clienti/export.csv', ufficio, (req, res) => {
   const { clienti: elenco } = clienti.elenco({ ...req.query, limite: 100000 }, req.utente);
-  res.type('text/csv').attachment('clienti.csv').send(easyfatt.esportaAnagraficheCsv(elenco));
+  res.type('text/csv').attachment('clienti.csv').send(csvClienti.esporta(elenco));
 });
 r.get('/clienti/:id', tutti, (req, res) => {
   const c = clienti.scheda(id(req), req.utente);
@@ -204,10 +205,10 @@ r.get('/documenti', ufficio, (req, res) => {
   if (q.cliente_id) { where.push('d.cliente_id = @cli'); p.cli = Number(q.cliente_id); }
   if (q.dal) { where.push('d.data >= @dal'); p.dal = q.dal; }
   if (q.al) { where.push('d.data <= @al'); p.al = q.al; }
-  if (q.da_easyfatt) where.push("d.stato = 'emesso' AND d.easyfatt_esportato_il IS NULL AND d.tipo IN ('fattura','nota_credito')");
+  if (q.da_sibill) where.push("d.stato = 'emesso' AND d.sibill_id IS NULL AND d.stato_sdi IN ('da_inviare','scartato') AND d.tipo IN ('fattura','nota_credito')");
   if (q.q) { where.push("(json_extract(d.cliente, '$.ragione_sociale') LIKE @q OR CAST(d.numero AS TEXT) = @qn OR d.causale LIKE @q)"); p.q = `%${q.q}%`; p.qn = q.q; }
   const righe = db.all(`SELECT d.id, d.tipo, d.sezionale, d.anno, d.numero, d.data, d.stato, d.stato_sdi, d.cliente_id, d.imponibile, d.iva, d.totale, d.da_pagare,
-      d.easyfatt_esportato_il, d.email_inviata_il, d.nyxa_ref IS NOT NULL AS da_nyxa,
+      d.sibill_id, d.sibill_stato, d.email_inviata_il, d.nyxa_ref IS NOT NULL AS da_nyxa,
       COALESCE(NULLIF(json_extract(d.cliente, '$.ragione_sociale'), ''), trim(COALESCE(json_extract(d.cliente,'$.cognome'),'') || ' ' || COALESCE(json_extract(d.cliente,'$.nome'),'')), c.ragione_sociale) AS cliente_nome,
       (SELECT COALESCE(SUM(importo),0) FROM scadenze s WHERE s.documento_id = d.id AND s.pagato_il IS NULL) AS residuo
     FROM documenti d LEFT JOIN clienti c ON c.id = d.cliente_id ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
@@ -215,9 +216,10 @@ r.get('/documenti', ufficio, (req, res) => {
   res.json(righe);
 });
 r.post('/documenti', ufficio, (req, res) => res.status(201).json(documenti.crea(req.body || {}, req.utente.id)));
-r.post('/documenti/easyfatt', ufficio, (req, res) => {
-  const out = documenti.esportaEasyfatt((req.body?.ids || []).map(Number));
-  res.json({ nomeFile: out.nomeFile, percorso: out.percorso, documenti: out.documenti, xml: out.percorso ? undefined : out.xml });
+r.post('/documenti/sibill', ufficio, async (req, res) => {
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(Number).filter(Boolean) : sibill.daInviare();
+  if (!ids.length) throw errore(400, 'Nessuna fattura da mandare a Sibill');
+  res.json(await sibill.inviaDocumenti(ids));
 });
 r.get('/documenti/:id', ufficio, (req, res) => { const d = documenti.carica(id(req)); if (!d) throw errore(404, 'Documento non trovato'); res.json(d); });
 r.put('/documenti/:id', ufficio, (req, res) => res.json(documenti.modifica(id(req), req.body || {})));
@@ -237,10 +239,7 @@ r.get('/documenti/:id/xml', ufficio, (req, res) => {
   const out = documenti.xmlFatturaPA(id(req));
   res.type('application/xml').attachment(out.nomeFile).send(out.xml);
 });
-r.get('/documenti/:id/easyfatt', ufficio, (req, res) => {
-  const out = documenti.esportaEasyfatt([id(req)], { scrivi: false });
-  res.type('application/xml').attachment(out.nomeFile).send(out.xml);
-});
+r.post('/documenti/:id/sibill/aggiorna', ufficio, async (req, res) => res.json(await sibill.aggiornaDocumento(id(req))));
 r.get('/documenti/:id/pdf', ufficio, async (req, res) => {
   const d = documenti.carica(id(req));
   if (!d) throw errore(404, 'Documento non trovato');
@@ -312,7 +311,6 @@ r.post('/ricezione/carica', ufficio, express.json({ limit: '60mb' }), (req, res)
   const esiti = files.flatMap((f) => ricezione.importaFile(Buffer.from(String(f.contenuto || ''), 'base64'), String(f.nome || 'file.xml')));
   res.json(esiti);
 });
-r.post('/ricezione/cartelle', ufficio, (req, res) => res.json(ricezione.leggiCartelle()));
 r.get('/notifiche-sdi', ufficio, (req, res) => res.json(db.all(`SELECT n.*, d.numero, d.sezionale, d.tipo AS tipo_doc FROM notifiche_sdi n LEFT JOIN documenti d ON d.id = n.documento_id
   WHERE (@libere = 0 OR n.documento_id IS NULL) ORDER BY n.ricevuta_il DESC LIMIT 500`, [{ libere: req.query.libere ? 1 : 0 }])));
 r.put('/notifiche-sdi/:id', ufficio, (req, res) => {
@@ -345,7 +343,7 @@ r.get('/report/acquisti.csv', ufficio, (req, res) => {
 });
 
 // ── Impostazioni ───────────────────────────────────────────────────────────────
-const SEZIONI = ['azienda', 'documenti', 'followup', 'appuntamenti', 'easyfatt', 'sdi', 'vendite', 'solleciti', 'assistenza'];
+const SEZIONI = ['azienda', 'documenti', 'followup', 'appuntamenti', 'sdi', 'vendite', 'solleciti', 'assistenza'];
 r.get('/impostazioni', tutti, (req, res) => res.json(Object.fromEntries(SEZIONI.map((s) => [s, db.getSetting(s, DEFAULT_SETTINGS[s])]))));
 r.put('/impostazioni/:sezione', ufficio, (req, res) => {
   const s = req.params.sezione;
@@ -365,7 +363,6 @@ r.put('/impostazioni/:sezione', ufficio, (req, res) => {
     for (const k of ['urgente', 'alta', 'normale', 'bassa']) { const n = Number(req.body.sla_ore[k]); if (!(n > 0 && n <= 24 * 30)) throw errore(400, `Tempo di risposta per la priorità ${k} non valido`); req.body.sla_ore[k] = n; }
     if (req.body.categorie) req.body.categorie = [...new Set(req.body.categorie.map((c) => String(c).trim().slice(0, 60)).filter(Boolean))];
   }
-  if (s === 'easyfatt') for (const k of ['cartella_scambio', 'cartella_ricevute']) if (req.body?.[k] && !path.isAbsolute(req.body[k])) throw errore(400, 'Indica il percorso completo della cartella (es. C:\\Easyfatt\\Scambio)');
   const val = { ...db.getSetting(s, DEFAULT_SETTINGS[s]), ...(req.body || {}) };
   db.setSetting(s, val);
   res.json(val);
@@ -373,13 +370,11 @@ r.put('/impostazioni/:sezione', ufficio, (req, res) => {
 r.get('/impostazioni/email', ufficio, (req, res) => res.json(email.pubblica()));
 r.put('/impostazioni/email', admin, (req, res) => res.json(email.salvaConfig(req.body || {})));
 r.post('/impostazioni/email/prova', admin, async (req, res) => { await email.invia({ a: req.body?.a, oggetto: 'Prova da Nautilus', testo: 'Il server di posta è configurato correttamente.' }); res.json({ ok: true }); });
-r.get('/cartelle/verifica', ufficio, (req, res) => {
-  const p = String(req.query.percorso || '');
-  let esito;
-  try { fs.accessSync(p, fs.constants.R_OK | fs.constants.W_OK); esito = { ok: fs.statSync(p).isDirectory(), messaggio: 'Cartella raggiungibile in lettura e scrittura' }; }
-  catch { esito = { ok: false, messaggio: 'Cartella non trovata o senza permessi' }; }
-  res.json(esito);
-});
+// ── Sibill: invio allo SdI e fatture ricevute (lib/sibill.js) ──────────────────
+r.get('/sibill', ufficio, (req, res) => res.json(sibill.pubblica()));
+r.put('/sibill', admin, (req, res) => res.json(sibill.salvaConfig(req.body || {})));
+r.post('/sibill/prova', admin, async (req, res) => res.json(await sibill.prova()));
+r.post('/sibill/sincronizza', ufficio, async (req, res) => res.json(await sibill.sincronizza()));
 
 // Connettore Nyxa
 // ── Banca: movimenti di Revolut Business e abbinamento alle fatture (lib/revolut.js, lib/banca.js) ──

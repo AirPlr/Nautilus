@@ -1,5 +1,5 @@
 // Avvio di Nautilus: server locale (di default solo su questo computer, 127.0.0.1:4780) che serve l'interfaccia
-// e le API, più i controlli periodici (cartelle di Easyfatt, connettore Nyxa).
+// e le API, più i controlli periodici (Sibill, connettore Nyxa, banca, solleciti).
 const path = require('path');
 const fs = require('fs');
 const express = require('express');
@@ -44,14 +44,17 @@ function crea() {
   return app;
 }
 
-// Controlli periodici: ogni minuto si guarda se è ora di leggere le cartelle, sincronizzare Nyxa o leggere la banca.
+// Controlli periodici: ogni minuto si guarda se è ora di sentire Sibill, sincronizzare Nyxa o leggere la banca.
 function avviaControlli() {
-  const ultimo = { cartelle: 0, nyxa: 0, banca: 0 };
+  const ultimo = { sibill: 0, nyxa: 0, banca: 0 };
   const giro = async () => {
     const ora = Date.now();
+    // Sibill: stati SdI delle fatture inviate e fatture ricevute. A parte, così un errore di Sibill non ferma il resto.
     try {
-      const ef = db.getSetting('easyfatt', {});
-      if (ef.controllo_automatico_minuti > 0 && ora - ultimo.cartelle >= ef.controllo_automatico_minuti * 60e3) { ultimo.cartelle = ora; require('./lib/ricezione').leggiCartelle(); }
+      const sb = db.getSetting('sibill', {});
+      if (sb.attivo && sb.sync_automatico_minuti > 0 && ora - ultimo.sibill >= sb.sync_automatico_minuti * 60e3) { ultimo.sibill = ora; await require('./lib/sibill').sincronizza(); }
+    } catch (e) { db.log('sibill', e.message, 'avviso'); }
+    try {
       const nx = db.getSetting('nyxa', {});
       if (nx.attivo && nx.sync_automatico_minuti > 0 && ora - ultimo.nyxa >= nx.sync_automatico_minuti * 60e3) { ultimo.nyxa = ora; await require('./lib/nyxa').sincronizza(); }
     } catch (e) { db.log('controlli', e.message, 'avviso'); }

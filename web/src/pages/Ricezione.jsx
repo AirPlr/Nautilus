@@ -1,4 +1,4 @@
-// Ricezione: fatture dei fornitori (XML/P7M), ricevute SdI, esportazioni di Easyfatt e anagrafiche CSV.
+// Ricezione: fatture dei fornitori (da Sibill o caricate a mano, XML/P7M), ricevute SdI e anagrafiche CSV.
 import React, { useState } from 'react';
 import Icona from '../icone.jsx';
 import { Avviso, Badge, Btn, Campo, Caricamento, Input, Modale, Rilascio, Scelta, Tabs, Testata, Vuoto, useApp, useAzione, useDati } from '../ui.jsx';
@@ -14,7 +14,7 @@ export default function Ricezione({ query = {} }) {
   const { dati: libere } = useDati('/notifiche-sdi?libere=1');
   return (
     <>
-      <Testata titolo="Ricezione e SdI" sotto="Fatture dei fornitori, ricevute dello SdI e file da Easyfatt" />
+      <Testata titolo="Ricezione e SdI" sotto="Fatture dei fornitori, ricevute dello SdI e collegamento con Sibill" />
       <Carica />
       <div className="mb"><Tabs valore={tab} onChange={setTab} voci={[['ricevute', 'Fatture ricevute'], ['notifiche', 'Ricevute SdI', libere?.length || null]]} /></div>
       {tab === 'ricevute' ? <FattureRicevute /> : <Notifiche />}
@@ -26,28 +26,36 @@ function Carica() {
   const { toast } = useApp();
   const [esiti, setEsiti] = useState(null);
   const [occupato, setOccupato] = useState(false);
-  const { dati: imp } = useDati('/impostazioni');
-  const cartelle = [imp?.easyfatt?.cartella_scambio, imp?.easyfatt?.cartella_ricevute].filter(Boolean);
+  const { dati: sb, ricarica: ricaricaSibill } = useDati('/sibill');
   const invia = async (files) => {
     setOccupato(true);
     try { setEsiti(await post('/ricezione/carica', { files: await fileInBase64(files) })); window.dispatchEvent(new Event('nautilus:ricevuto')); } catch (e) { toast(e.message, 'errore'); } finally { setOccupato(false); }
   };
-  const leggi = async () => {
+  const sincronizza = async () => {
     setOccupato(true);
-    try { const r = await post('/ricezione/cartelle'); setEsiti(r); if (!r.length) toast('Nessun file nuovo nelle cartelle'); window.dispatchEvent(new Event('nautilus:ricevuto')); } catch (e) { toast(e.message, 'errore'); } finally { setOccupato(false); }
+    try {
+      const r = await post('/sibill/sincronizza');
+      const parti = [`${r.stati.aggiornate} stati SdI aggiornati`];
+      if (r.ricevute) parti.push(`${r.ricevute.importate} fatture ricevute nuove`);
+      if (r.ricevute?.errori) parti.push(`${r.ricevute.errori} con errori (vedi Registro)`);
+      toast(parti.join(' · '), r.ricevute?.errori ? 'errore' : undefined);
+      window.dispatchEvent(new Event('nautilus:ricevuto')); ricaricaSibill();
+    } catch (e) { toast(e.message, 'errore'); } finally { setOccupato(false); }
   };
   return (
     <div className="grid g-side mb">
-      <Rilascio onFile={invia} accetta=".xml,.p7m,.csv,.DefXml,.defxml">
+      <Rilascio onFile={invia} accetta=".xml,.p7m,.csv">
         {occupato ? <span className="spinner" /> : <Icona n="carica" s={28} />}
         <b>Trascina qui i file, o clicca per sceglierli</b>
-        <span className="small muted">Fatture XML o firmate .p7m dei fornitori · ricevute SdI (RC, NS, MC…) · esportazioni Easyfatt-XML · anagrafica clienti CSV di Easyfatt</span>
+        <span className="small muted">Fatture XML o firmate .p7m dei fornitori (es. dal cassetto fiscale) · ricevute SdI (RC, NS, MC…) · anagrafica clienti in CSV</span>
       </Rilascio>
       <div className="card card-pad col">
-        <b className="row"><Icona n="cartella" s={17} />Cartelle di Easyfatt</b>
-        {cartelle.length ? <div className="small muted">{cartelle.map((c) => <div key={c} className="mono ellipsis" title={c}>{c}</div>)}</div> : <div className="small muted">Nessuna cartella impostata. <a href="#/impostazioni/easyfatt">Impostale</a> per leggere i file senza trascinarli.</div>}
-        <Btn icona="aggiorna" onClick={leggi} disabled={occupato || !cartelle.length}>Leggi i file nuovi</Btn>
-        {imp?.easyfatt?.controllo_automatico_minuti > 0 && <span className="tiny faint">Controllo automatico ogni {imp.easyfatt.controllo_automatico_minuti} minuti</span>}
+        <b className="row"><Icona n="collega" s={17} />Sibill<span className="grow" />{sb && <Badge c={sb.attivo ? 'verde' : 'grigio'}>{sb.attivo ? 'Collegato' : 'Spento'}</Badge>}</b>
+        {sb?.attivo
+          ? <div className="small muted">Stati SdI delle fatture inviate{sb.importa_ricevute !== false ? ' e fatture dei fornitori' : ''}. Ultimo controllo: {sb.ultima_sincronizzazione ? dataOra(sb.ultima_sincronizzazione) : 'mai'}.</div>
+          : <div className="small muted">Collega Sibill per inviare le fatture allo SdI e ricevere qui quelle dei fornitori. <a href="#/impostazioni/sibill">Impostalo</a>.</div>}
+        <Btn icona="aggiorna" onClick={sincronizza} disabled={occupato || !sb?.attivo}>Controlla ora</Btn>
+        {sb?.attivo && sb.sync_automatico_minuti > 0 && <span className="tiny faint">Controllo automatico ogni {sb.sync_automatico_minuti} minuti</span>}
       </div>
       {esiti && (
         <div className="card" style={{ gridColumn: '1 / -1' }}>
@@ -83,7 +91,7 @@ function FattureRicevute() {
         <Btn icona="scarica" onClick={() => scarica(`/report/acquisti.csv?dal=${f.dal}&al=${f.al}`)}>Registro acquisti CSV</Btn>
       </div>
       <div className="card">
-        {caricamento && !dati ? <Caricamento /> : !dati?.length ? <Vuoto icona="ricevute" titolo="Nessuna fattura ricevuta">Trascina qui sopra gli XML scaricati dal cassetto fiscale o da Easyfatt.</Vuoto> : (
+        {caricamento && !dati ? <Caricamento /> : !dati?.length ? <Vuoto icona="ricevute" titolo="Nessuna fattura ricevuta">Con Sibill collegato arrivano da sole; altrimenti trascina qui sopra gli XML scaricati dal cassetto fiscale.</Vuoto> : (
           <table className="tabella"><thead><tr><th>Fornitore</th><th>Documento</th><th>Data</th><th>Categoria</th><th className="num">Imponibile</th><th className="num">Totale</th><th className="num">Da pagare</th><th /></tr></thead><tbody>
             {dati.map((x) => (
               <tr key={x.id} className="cliccabile" onClick={() => setApri(x.id)}>

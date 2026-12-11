@@ -262,6 +262,21 @@ const MIGRATIONS = [
   ALTER TABLE clienti ADD COLUMN nyxa_assente_dal TEXT;
   ALTER TABLE clienti ADD COLUMN dati_ridotti_il TEXT;
   `,
+  // 5 — Sibill al posto di Danea Easyfatt come intermediario verso lo SdI.
+  // Le fatture già passate a Easyfatt («esportato») sono state affidate a quell'intermediario: si considerano inviate,
+  // così non si rimandano per sbaglio una seconda volta con Sibill.
+  `
+  ALTER TABLE documenti ADD COLUMN sibill_id TEXT;
+  ALTER TABLE documenti ADD COLUMN sibill_stato TEXT;
+  ALTER TABLE documenti ADD COLUMN sibill_inviato_il TEXT;
+  CREATE UNIQUE INDEX documenti_sibill ON documenti(sibill_id) WHERE sibill_id IS NOT NULL;
+  ALTER TABLE fatture_ricevute ADD COLUMN sibill_id TEXT;
+  CREATE INDEX fatture_ricevute_sibill ON fatture_ricevute(sibill_id) WHERE sibill_id IS NOT NULL;
+  UPDATE documenti SET stato_sdi = 'inviato' WHERE stato_sdi = 'esportato';
+  ALTER TABLE documenti DROP COLUMN easyfatt_esportato_il;
+  ALTER TABLE clienti DROP COLUMN easyfatt_codice;
+  DELETE FROM impostazioni WHERE chiave IN ('easyfatt', 'file_letti');
+  `,
 ];
 
 let db;
